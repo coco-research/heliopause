@@ -55,7 +55,7 @@ Heliopause by Coco Research gives your AI tools a Lead and roles, like a small c
 
 (`atlas` is Heliopause's internal module name.)
 
-You need `git` and `python3` 3.9 or newer. The optional plugin step also needs the Claude Code `claude` command on your PATH.
+You need `git` and `python3` 3.9 or newer. On a fresh Mac without Xcode Command Line Tools, macOS ships stub shims that fail; run `xcode-select --install`, wait for it to finish, then run the command again. The optional plugin step also needs the Claude Code `claude` command on your PATH.
 
 ```bash
 git clone --branch v0.7.3 --depth 1 https://github.com/coco-research/heliopause ~/Heliopause
@@ -151,6 +151,15 @@ echo "Verified: heliopause-v0.7.3.zip is the signed" \
 It should print `Verified: heliopause-v0.7.3.zip is the signed v0.7.3 release.` If it doesn't, don't unzip, and see SECURITY.md.
 
 Signing, the trust anchor, and emergency revocation are in [SECURITY.md](SECURITY.md).
+
+## Run the tests
+
+```bash
+python3 -m pip install -e ".[dev]"
+python3 -m pytest tests -q
+```
+
+Private-name hygiene tests skip automatically when no local list is configured. To enable them locally, set `ATLAS_BANNED_NAMES` to a newline-delimited file (`tests/private_names.py`) or `ATLAS_PRIVATE_WORDS` to a comma-separated list (`tests/test_scrub.py`).
 
 ## Uninstall
 

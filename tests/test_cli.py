@@ -416,3 +416,32 @@ def test_who_matches_hyphenated_topics():
 
     graph = {"nodes": {key: {"label": key, "state": "idle", "headline": None, "ts": None} for key in _DIRECTORY}}
     assert who(graph, "cross-project")[0]["node"] == "vp"
+
+
+@pytest.mark.parametrize("flag", ["--version", "-V"])
+def test_version_flag_python_m_heliopause(flag):
+    import os, subprocess, sys
+    from pathlib import Path
+    from atlas import __version__
+
+    repo = Path(__file__).resolve().parent.parent
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ATLAS_", "HELIOPAUSE_"))}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    res = subprocess.run(
+        [sys.executable, "-B", "-m", "heliopause", flag],
+        cwd=repo, env=env, capture_output=True, text=True, timeout=30,
+    )
+    assert res.returncode == 0 and res.stdout == f"{__version__}\n" and res.stderr == ""
+
+
+@pytest.mark.parametrize("prog", ["heliopause", "atlas"])
+@pytest.mark.parametrize("flag", ["--version", "-V"])
+def test_version_flag_console_entries(capsys, monkeypatch, prog, flag):
+    import sys
+    import heliopause
+    from atlas import __version__
+
+    monkeypatch.setattr(sys, "argv", [prog, flag])
+    heliopause.main()
+    captured = capsys.readouterr()
+    assert captured.out == f"{__version__}\n" and captured.err == ""

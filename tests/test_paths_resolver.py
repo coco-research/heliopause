@@ -237,8 +237,8 @@ def test_hooks_replaces_legacy_atlas_entries_and_preserves_user_hooks(tmp_path):
     assert hooks.has_legacy_hooks(new_lab, home=home) is False
 
 
-def test_pyproject_exposes_only_heliopause_script():
-    """pyproject.toml exposes only the `heliopause` console script (never global `atlas`)."""
+def test_pyproject_exposes_heliopause_and_atlas_scripts():
+    """pyproject.toml exposes both `heliopause` and `atlas` console scripts."""
     text = (REPO / "pyproject.toml").read_text(encoding="utf-8")
     in_scripts = False
     scripts: list[str] = []
@@ -249,4 +249,4 @@ def test_pyproject_exposes_only_heliopause_script():
             continue
         if in_scripts and "=" in line and not line.startswith("#"):
             scripts.append(line.split("=", 1)[0].strip())
-    assert scripts == ["heliopause"]
+    assert scripts == ["heliopause", "atlas"]

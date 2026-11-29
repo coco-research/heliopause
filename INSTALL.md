@@ -49,7 +49,12 @@ Then go to the folder the four files were downloaded to (replace `~/Downloads` w
 cd ~/Downloads
 ```
 
-Before you unzip, check the download is ours. You need OpenSSH 8.1 or later. Recent macOS versions include it; check with `ssh -V`. In the folder with the four files, run:
+Before you unzip, check the download is ours. You need OpenSSH 8.1 or later. Recent macOS versions include it; check with `ssh -V`.
+
+<details>
+<summary>Manual verification command (SHA-256 and ssh-keygen)</summary>
+
+In the folder with the four files, run:
 
 ```
 shasum -a 256 -c --status heliopause-v0.7.3.zip.sha256 &&
@@ -62,6 +67,8 @@ echo "Verified: heliopause-v0.7.3.zip is the signed v0.7.3 release." ||
 ```
 
 It should print `Verified: heliopause-v0.7.3.zip is the signed v0.7.3 release.` If it doesn't, don't unzip, and see SECURITY.md.
+
+</details>
 
 Only after it prints the Verified line, unzip:
 
