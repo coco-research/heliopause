@@ -298,6 +298,7 @@ def test_install_rejects_upload_pack_option_injection_in_from(tmp_path: Path) ->
     assert not marker.exists()
     # Confirms `--` passed --upload-pack=... as the repository positional arg, not a git option.
     assert "--upload-pack=" in res.stderr
+    assert not (home / ".local" / "bin").exists()
 
 
 @pytest.mark.parametrize(
@@ -330,4 +331,3 @@ def test_install_refuses_old_python3_with_version_message(
     assert f"python3 {expected_xy} found; Heliopause needs 3.9 or newer." in res.stderr
     assert "xcode-select" not in res.stderr
     assert list(home.iterdir()) == []
-    assert not (home / ".local" / "bin").exists()
