@@ -27,7 +27,13 @@ def main() -> int:
 
     if mode == "echo_key":
         env = os.environ
-        secret = env.get("ANTHROPIC_API_KEY") or env.get("CURSOR_API_KEY") or ""
+        upper_env = {k.upper(): v for k, v in env.items()}
+        secret = (
+            upper_env.get("ANTHROPIC_API_KEY")
+            or upper_env.get("ANTHROPIC_AUTH_TOKEN")
+            or upper_env.get("CURSOR_API_KEY")
+            or ""
+        )
         if env.get("HARNESS_FAKE_SIGNED_OUT") == "1":
             who = os.path.basename(env.get("FAKE_ARGV0", ""))
             line = (
@@ -40,6 +46,13 @@ def main() -> int:
             return 1
         partial = int(env.get("HARNESS_FAKE_PARTIAL", "0"))
         if partial > 0:
+            if env.get("HARNESS_FAKE_LINGER") == "1":
+                if os.fork() == 0:
+                    time.sleep(120)
+                    os._exit(0)
+                sys.stdout.write("key=" + secret[:partial])
+                sys.stdout.flush()
+                return 0
             sys.stdout.write("key=" + secret[:partial])
             sys.stdout.flush()
             time.sleep(120)

@@ -37,6 +37,7 @@ def _fenced_env(tmp_path, monkeypatch):
     monkeypatch.setenv("TMPDIR", str(_mk(tmp_path, "tmp")))
     monkeypatch.setenv("PATH", str(BIN) + os.pathsep + os.environ.get("PATH", ""))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
     monkeypatch.delenv("CURSOR_API_KEY", raising=False)
 
 
@@ -146,13 +147,19 @@ def test_credential_with_line_break_refused_before_lock(sep, source, tmp_path, m
 @pytest.mark.parametrize(
     "name,bad_key",
     [
-        ("claude", "CURSOR_API_KEY"), ("cursor", "ANTHROPIC_API_KEY"), ("claude", "cursor_api_key"),
+        ("claude", "CURSOR_API_KEY"), ("cursor", "ANTHROPIC_API_KEY"),
+        ("cursor", "ANTHROPIC_AUTH_TOKEN"), ("cursor", "anthropic_auth_token"),
+        ("claude", "cursor_api_key"),
         ("claude", "ANTHROPIC_BASE_URL"), ("claude", "OPENAI_API_BASE"), ("claude", "X_API_URL"),
         ("claude", "X_ENDPOINT"), ("claude", "X_HOST"), ("claude", "https_proxy"),
         ("claude", "HTTP_PROXY"), ("claude", "ALL_PROXY"), ("claude", "NO_PROXY"),
         ("claude", "SSL_CERT_FILE"), ("claude", "SSL_CERT_DIR"), ("claude", "REQUESTS_CA_BUNDLE"),
-        ("claude", "NODE_EXTRA_CA_CERTS"), ("claude", "NODE_OPTIONS"), ("claude", "DYLD_INSERT_LIBRARIES"),
-        ("claude", "LD_PRELOAD"), ("claude", "ld_library_path"),
+        ("claude", "NODE_EXTRA_CA_CERTS"), ("claude", "NODE_OPTIONS"),
+        ("claude", "NODE_TLS_REJECT_UNAUTHORIZED"), ("claude", "CURL_CA_BUNDLE"),
+        ("claude", "PYTHONHTTPSVERIFY"), ("cursor", "node_tls_reject_unauthorized"),
+        ("claude", "HOME"), ("cursor", "home"), ("claude", "CLAUDE_CONFIG_DIR"),
+        ("claude", "XDG_CONFIG_HOME"), ("cursor", "CURSOR_CONFIG_DIR"), ("cursor", "CURSOR_HOME"),
+        ("claude", "DYLD_INSERT_LIBRARIES"), ("claude", "LD_PRELOAD"), ("claude", "ld_library_path"),
     ],
 )
 def test_denylisted_env_keys_refused_before_lock(name, bad_key, tmp_path, monkeypatch):
@@ -199,3 +206,112 @@ def test_signed_out_redacts_key_and_preserves_outcome(name, cred_var, tmp_path, 
     assert res.outcome == "not_signed_in" and res.exit_code == 1
     assert "[redacted]" in res.text and "".join(deltas) == res.text
     _assert_no_key_slices(res.text, FAKE_KEY)
+
+
+def test_stop_event_redacts_pending_tail_without_newline(tmp_path, monkeypatch):
+    monkeypatch.setattr(harness, "_DRAIN_S", 0.15)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_KEY)
+    deltas: List[str] = []
+    env = {"HARNESS_FAKE": "echo_key", "HARNESS_FAKE_PARTIAL": "12", "HARNESS_FAKE_LINGER": "1"}
+    res = harness.run("claude", "hi", str(_mk(tmp_path)), 10, on_delta=deltas.append, env=env)
+    assert res.text == "key=[redacted]" and deltas == ["key=[redacted]"]
+    assert FAKE_KEY[:4] not in res.text
+
+
+@pytest.mark.parametrize(
+    "name,lower_key",
+    [
+        ("claude", "anthropic_api_key"),
+        ("claude", "anthropic_auth_token"),
+        ("cursor", "cursor_api_key"),
+    ],
+)
+def test_lowercase_credential_via_env_is_redacted_and_validated(name, lower_key, tmp_path):
+    deltas: List[str] = []
+    res = harness.run(
+        name, "hi", str(_mk(tmp_path, "ok")), 10,
+        on_delta=deltas.append,
+        env={"HARNESS_FAKE": "echo_key", lower_key: FAKE_KEY},
+    )
+    assert res.outcome == "ok" and res.text == "key=[redacted]\n" and deltas == ["key=[redacted]\n"]
+    _assert_no_key_slices(res.text, FAKE_KEY)
+    with pytest.raises(ValueError, match="credential has a line break:"):
+        harness.run(name, "hi", str(_mk(tmp_path, "nl")), 10, env={lower_key: "bad\nkey"})
+
+
+def test_cap_truncation_boundary_4_redacted_3_kept(tmp_path, monkeypatch):
+    cap = 1024
+    monkeypatch.setattr(harness, "_MAX_OUTPUT_BYTES", cap)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_KEY)
+    env_4 = {"HARNESS_FAKE": "echo_key", "HARNESS_FAKE_FILLER": str((cap + 1) - len("key=") - 4)}
+    res_4 = harness.run("claude", "hi", str(_mk(tmp_path, "cut4")), 10, env=env_4)
+    assert res_4.truncated is True and res_4.text.endswith("key=[redacted]")
+    assert FAKE_KEY[:4] not in res_4.text
+    env_3 = {"HARNESS_FAKE": "echo_key", "HARNESS_FAKE_FILLER": str((cap + 1) - len("key=") - 3)}
+    res_3 = harness.run("claude", "hi", str(_mk(tmp_path, "cut3")), 10, env=env_3)
+    assert res_3.truncated is True and res_3.text.endswith("key=" + FAKE_KEY[:3])
+
+
+def test_cap_truncation_inside_multibyte_char_redacts_tail(tmp_path, monkeypatch):
+    cap = 256
+    monkeypatch.setattr(harness, "_MAX_OUTPUT_BYTES", cap)
+    # "fake-caf" is 8 UTF-8 bytes; U+00E9 is 2 UTF-8 bytes (0xC3 0xA9), so 9 bytes cuts inside it.
+    mb_key = "fake-caf\u00e9-0123456789"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", mb_key)
+    env = {"HARNESS_FAKE": "echo_key", "HARNESS_FAKE_FILLER": str((cap + 1) - len("key=") - 9)}
+    res = harness.run("claude", "hi", str(_mk(tmp_path, "cutmb")), 10, env=env)
+    assert res.truncated is True and res.text.endswith("key=[redacted]")
+    assert "fake-caf" not in res.text and "\ufffd" not in res.text
+
+
+def test_anthropic_auth_token_redacted_for_claude_and_refused_for_cursor(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", FAKE_KEY)
+    deltas: List[str] = []
+    res_parent = harness.run(
+        "claude", "hi", str(_mk(tmp_path, "parent")), 10,
+        on_delta=deltas.append, env={"HARNESS_FAKE": "echo_key"},
+    )
+    assert res_parent.outcome == "ok" and res_parent.text == "key=[redacted]\n"
+    assert deltas == ["key=[redacted]\n"] and FAKE_KEY not in res_parent.text
+
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN")
+    res_env = harness.run(
+        "claude", "hi", str(_mk(tmp_path, "env")), 10,
+        env={"HARNESS_FAKE": "echo_key", "ANTHROPIC_AUTH_TOKEN": FAKE_KEY},
+    )
+    assert res_env.outcome == "ok" and res_env.text == "key=[redacted]\n" and FAKE_KEY not in res_env.text
+
+    with pytest.raises(ValueError, match="env key not allowed: ANTHROPIC_AUTH_TOKEN"):
+        harness.run("cursor", "hi", str(_mk(tmp_path, "cursor")), 10, env={"ANTHROPIC_AUTH_TOKEN": FAKE_KEY})
+
+
+def test_child_inherits_parent_home_while_caller_home_refused(tmp_path, monkeypatch):
+    parent_home = os.environ["HOME"]
+    child_env = harness._child_env("claude", {"REVIEW_MARK": "1"})
+    assert child_env["HOME"] == parent_home
+    with pytest.raises(ValueError, match="env key not allowed: HOME"):
+        harness._child_env("claude", {"HOME": str(tmp_path / "planted")})
+
+
+def test_signal_group_ignores_permission_error(monkeypatch):
+    called = []
+
+    def _raise_eperm(pid: int, sig: int) -> None:
+        called.append((pid, sig))
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", _raise_eperm)
+    harness._signal_group(12345, 9)
+    assert called == [(12345, 9)]
+
+
+def test_stop_path_redaction_30_iterations_without_flake(tmp_path, monkeypatch):
+    cap = 512
+    monkeypatch.setattr(harness, "_MAX_OUTPUT_BYTES", cap)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_KEY)
+    work = _mk(tmp_path, "loop30")
+    env = {"HARNESS_FAKE": "echo_key", "HARNESS_FAKE_FILLER": str((cap + 1) - len("key=") - 10)}
+    for _ in range(30):
+        res = harness.run("claude", "hi", str(work), 10, env=env)
+        assert res.truncated is True and res.text.endswith("key=[redacted]")
+        assert FAKE_KEY[:4] not in res.text

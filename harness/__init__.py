@@ -51,13 +51,18 @@ _ENV_KEYS = (
     "REQUESTS_CA_BUNDLE",
     "NODE_EXTRA_CA_CERTS",
 )
-_CREDENTIAL = {"claude": "ANTHROPIC_API_KEY", "cursor": "CURSOR_API_KEY"}
+_CREDENTIALS = {
+    "claude": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
+    "cursor": ("CURSOR_API_KEY",),
+}
 _REDACTED = "[redacted]"
 _MIN_TAIL_PREFIX = 4
 _DENY_EXACT = (
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
     "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
     "NODE_OPTIONS",
+    "NODE_TLS_REJECT_UNAUTHORIZED", "CURL_CA_BUNDLE", "PYTHONHTTPSVERIFY",
+    "HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "CURSOR_CONFIG_DIR", "CURSOR_HOME",
 )
 _DENY_PREFIX = ("DYLD_", "LD_")
 _DENY_SUFFIX = ("_BASE_URL", "_API_BASE", "_API_URL", "_ENDPOINT", "_HOST")
@@ -140,8 +145,13 @@ def _resolve(binary: str) -> str:
 def _check_env(name: str, env: Optional[Mapping[str, str]]) -> None:
     if not env:
         return
-    own = _CREDENTIAL[name].upper()
-    other_creds = {cred.upper() for cred in _CREDENTIAL.values() if cred.upper() != own}
+    own = {cred.upper() for cred in _CREDENTIALS[name]}
+    other_creds = {
+        cred.upper()
+        for creds in _CREDENTIALS.values()
+        for cred in creds
+        if cred.upper() not in own
+    }
     for key in env:
         upper = key.upper()
         if (
@@ -154,7 +164,7 @@ def _check_env(name: str, env: Optional[Mapping[str, str]]) -> None:
 
 
 def _secrets(child_env: Mapping[str, str]) -> Tuple[str, ...]:
-    cred_names = {cred.upper() for cred in _CREDENTIAL.values()}
+    cred_names = {cred.upper() for creds in _CREDENTIALS.values() for cred in creds}
     forms: List[str] = []
     seen = set()
     for key, value in child_env.items():
@@ -210,9 +220,9 @@ def _redact(text: str, forms: Tuple[str, ...], *, final: bool = False) -> str:
 def _child_env(name: str, env: Optional[Mapping[str, str]]) -> dict:
     _check_env(name, env)
     child = {key: os.environ[key] for key in _ENV_KEYS if key in os.environ}
-    credential = _CREDENTIAL[name]
-    if credential in os.environ:
-        child[credential] = os.environ[credential]
+    for credential in _CREDENTIALS[name]:
+        if credential in os.environ:
+            child[credential] = os.environ[credential]
     if env:
         child.update(env)
     _secrets(child)
@@ -224,7 +234,7 @@ def _signal_group(pid: int, sig: int) -> None:
         return
     try:
         os.killpg(pid, sig)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         return
 
 
