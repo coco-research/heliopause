@@ -217,7 +217,7 @@ def _redact(text: str, forms: Tuple[str, ...], *, final: bool = False) -> str:
     return text
 
 
-def _child_env(name: str, env: Optional[Mapping[str, str]]) -> dict:
+def _prepare_env(name: str, env: Optional[Mapping[str, str]]) -> Tuple[dict, Tuple[str, ...]]:
     _check_env(name, env)
     child = {key: os.environ[key] for key in _ENV_KEYS if key in os.environ}
     for credential in _CREDENTIALS[name]:
@@ -225,8 +225,11 @@ def _child_env(name: str, env: Optional[Mapping[str, str]]) -> dict:
             child[credential] = os.environ[credential]
     if env:
         child.update(env)
-    _secrets(child)
-    return child
+    return child, _secrets(child)
+
+
+def _child_env(name: str, env: Optional[Mapping[str, str]]) -> dict:
+    return _prepare_env(name, env)[0]
 
 
 def _signal_group(pid: int, sig: int) -> None:
@@ -347,8 +350,7 @@ def run(
     if len(prompt.encode("utf-8", "replace")) > _MAX_PROMPT_BYTES:
         raise ValueError("prompt exceeds %s bytes" % (_MAX_PROMPT_BYTES,))
     argv = _argv(name, model, force)
-    child_env = _child_env(name, env)
-    secret_forms = _secrets(child_env)
+    child_env, secret_forms = _prepare_env(name, env)
     if lock_dir is not None and not os.path.isdir(lock_dir):
         raise ValueError("lock_dir does not exist")
     binary = argv[0]
