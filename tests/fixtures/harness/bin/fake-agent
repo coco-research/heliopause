@@ -48,7 +48,11 @@ def main() -> int:
         if partial > 0:
             if env.get("HARNESS_FAKE_LINGER") == "1":
                 if os.fork() == 0:
-                    time.sleep(120)
+                    # Intentional for test_stop_event_redacts_pending_tail_without_newline:
+                    # detach from the process group and hold stdout open briefly so harness._reap
+                    # exercises its stop.set() timeout branch after _DRAIN_S instead of EOF on SIGKILL.
+                    os.setsid()
+                    time.sleep(5)
                     os._exit(0)
                 sys.stdout.write("key=" + secret[:partial])
                 sys.stdout.flush()
