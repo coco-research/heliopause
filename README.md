@@ -23,15 +23,15 @@
 
 ### Install with your agent
 
-On a managed computer? Check its rules before you install, and read INSTALL.md first.
+On a managed computer? Check its rules before you install, and read [INSTALL.md](INSTALL.md) first.
 
 Paste this into Claude Code, Codex, or any coding agent:
 
 ```text
-Install Heliopause v0.7.3 from https://github.com/coco-research/heliopause by following its INSTALL.md at the v0.7.3 tag.
+Install Heliopause v1.0.0 from github.com/coco-research/heliopause by following its README.
 ```
 
-[INSTALL.md](INSTALL.md) tells your agent to show you each step and wait for your yes before it changes anything outside `~/atlas-lab`.
+[INSTALL.md](INSTALL.md) has the step-by-step agent runbook and tells your agent to show each step and wait for your yes before changing anything outside your lab folder.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.webp"><img src="docs/readme/hero.webp" alt="A transit-style map: ink lines and evenly spaced square stations, with blue dots marking stops"></picture>
 
@@ -53,30 +53,38 @@ Heliopause by Coco Research gives your AI tools a Lead and roles, like a small c
 
 ## Quick start
 
-(`atlas` is Heliopause's internal module name.)
+You need `git` and `python3` 3.9 or newer. On a fresh Mac without Xcode Command Line Tools, macOS ships stub shims that fail; run `xcode-select --install`, wait for it to finish, then run the command again.
 
-You need `git` and `python3` 3.9 or newer. The optional plugin step also needs the Claude Code `claude` command on your PATH.
-
-```bash
-git clone --branch v0.7.3 --depth 1 https://github.com/coco-research/heliopause ~/Heliopause
-cd ~/Heliopause
-python3 -B -m atlas adopt --scan
-python3 -B -m atlas adopt --apply --lead-name Ada
-python3 -B -m atlas plugin install --host claude
-python3 -B -m atlas up
-```
-
-`adopt --scan` prints what it found and writes one report file. It reads chat file names, sizes and times only; it never opens a chat. `adopt --apply` prints its plan first and waits for your yes before it writes anything: run it once to see the plan, then again with `--yes` when you agree.
-
-Then open <http://127.0.0.1:4300>. Check the setup with:
+Install with one command ([read `install.sh` first](install.sh)):
 
 ```bash
-python3 -B -m atlas doctor
+curl -fsSL https://raw.githubusercontent.com/coco-research/heliopause/v1.0.0/install.sh | sh
+heliopause up
 ```
 
-`hooks: not connected` and `memory: not included in this build` are expected in this version. The plugin carries the hook.
+Then open <http://127.0.0.1:4300>. The installer clones the tagged release into `~/.local/share/heliopause/v1.0.0` and writes two launchers, `~/.local/bin/heliopause` and `~/.local/bin/atlas`. It never uses `sudo` and never edits shell rc files. Existing `~/.atlas` and `~/atlas-lab` setups keep working as they are (`heliopause migrate` moves them when you're ready).
 
-On a managed computer, use option 1 in [INSTALL.md](INSTALL.md) (download the v0.7.3 release and check its sha256).
+### Try the sample company
+
+Want to look around before pointing Heliopause at your own folders? Run:
+
+```bash
+heliopause up --demo
+```
+
+It opens a seeded sample company in a temporary folder and leaves your home folder untouched.
+
+### Manual adopt and health check
+
+To scan your tools before creating a lab, run `heliopause adopt --scan` and `heliopause adopt --apply --lead-name Ada`. `adopt --scan` prints what it found and writes one report file. It reads chat file names, sizes and times only; it never opens a chat. `adopt --apply` prints its plan first and waits for your yes before it writes anything; without a terminal (non-TTY) it prints the plan, exits 2, and changes nothing until you re-run with `--yes`. Check the setup with:
+
+```bash
+heliopause doctor
+```
+
+`hooks: not connected` and `memory: not included in this build` are expected when the plugin carries the hook.
+
+On a managed computer, use option 1 in [INSTALL.md](INSTALL.md) (download the signed release archive and verify its SHA-256 and signature).
 
 ## What it reads and writes
 
@@ -152,14 +160,31 @@ It should print `Verified: heliopause-v0.7.3.zip is the signed v0.7.3 release.` 
 
 Signing, the trust anchor, and emergency revocation are in [SECURITY.md](SECURITY.md).
 
-## Uninstall
+## Run the tests
 
 ```bash
-cd ~/Heliopause && python3 -B -m atlas plugin uninstall --host claude
-cd ~/Heliopause && python3 -B -m atlas adopt --uninstall
+python3 -m pip install -e ".[dev]"
+python3 -m pytest tests -q
 ```
 
-Then delete the three folders it made: `~/Heliopause`, `~/atlas-lab`, and `~/.atlas`. `~/atlas-lab` may hold your own work, so move anything you want to keep out of it first. The uninstall commands don't touch your files anywhere else.
+Private-name hygiene tests skip automatically when no local list is configured. To enable them locally, set `ATLAS_BANNED_NAMES` to a newline-delimited file (`tests/private_names.py`) or `ATLAS_PRIVATE_WORDS` to a comma-separated list (`tests/test_scrub.py`).
+
+## Uninstall
+
+Delete the three paths created by `install.sh`:
+
+```bash
+rm -rf ~/.local/share/heliopause ~/.local/bin/heliopause ~/.local/bin/atlas
+```
+
+If you installed a plugin or ran `adopt`, remove those entries first:
+
+```bash
+heliopause plugin uninstall --host claude
+heliopause adopt --uninstall
+```
+
+Then delete your lab and config folders if you no longer need them: `~/heliopause-lab` and `~/.heliopause` (or `~/atlas-lab` and `~/.atlas` from earlier versions). Move anything you want to keep out of the lab folder first. The uninstall commands don't touch your files anywhere else.
 
 ## Licence
 

@@ -499,6 +499,11 @@ def make_server(
 
 def main(argv: list[str] | None = None, prog: str = "heliopause") -> None:
     args_list = sys.argv[1:] if argv is None else list(argv)
+    if args_list in (["--version"], ["-V"]):
+        from atlas import __version__
+
+        print(__version__)
+        return
     if args_list and args_list[0] == "demo-path":
         # Installed tree: demo/generic sits next to the package, not in the caller's cwd.
         print(Path(__file__).resolve().parent.parent / "demo" / "generic")

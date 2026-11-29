@@ -85,14 +85,34 @@ def _parser(prog: str, port: bool = False, removing: bool = False) -> argparse.A
 def up(argv: list[str] | None = None) -> int:
     args = _parser("atlas up", port=True).parse_args(argv)
     lab = _lab_dir(args.lab, "atlas up")
+    created = False
     if not (lab / "atlas.json").is_file():
-        print(f"atlas up: run atlas init first ({lab / 'atlas.json'} not found)", file=sys.stderr)
-        raise SystemExit(2)
-    try:
-        echo_job(lab)
-    except OSError as err:
-        # A planted link stops only the demo job; nothing is written through it, and the board still starts.
-        print(f"atlas up: echo job skipped: {err}", file=sys.stderr)
+        from atlas import init
+
+        if not init._fresh(lab):
+            print(f"atlas up: run atlas init first ({lab / 'atlas.json'} not found)", file=sys.stderr)
+            raise SystemExit(2)
+        try:
+            labfs.makedirs(lab.parent, lab.name, 0o700)
+            if not init._fresh(lab):
+                print(f"atlas up: run atlas init first ({lab / 'atlas.json'} not found)", file=sys.stderr)
+                raise SystemExit(2)
+            labfs.chmod(lab.parent, lab.name, 0o700, folder=True)
+            init.ensure(lab)
+        except OSError as err:
+            print(f"atlas up: {lab}: {err}", file=sys.stderr)
+            raise SystemExit(1) from None
+        print(f"Created {lab}. Nothing outside it changed.", flush=True)
+        created = True
+    legacy_existing = not created and (
+        (lab / ".atlas").exists() or paths.is_legacy_layout()["legacy"]
+    )
+    if not legacy_existing:
+        try:
+            echo_job(lab)
+        except OSError as err:
+            # A planted link stops only the demo job; nothing is written through it, and the board still starts.
+            print(f"atlas up: echo job skipped: {err}", file=sys.stderr)
     # WHY: collect reads ATLAS_LAB once, at import, so it must be set before atlas.__main__ loads.
     # --root is the lab too, so the write token lives in the lab and nothing lands in ~.
     os.environ["ATLAS_LAB"] = str(lab)

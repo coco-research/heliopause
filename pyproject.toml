@@ -1,5 +1,5 @@
 [project]
-name = "coco-atlas"
+name = "heliopause"
 version = "0.7.3"
 description = "Local live control room for an agentic lab."
 readme = "README.md"
@@ -9,6 +9,7 @@ dependencies = []
 
 [project.scripts]
 heliopause = "heliopause:main"
+atlas = "heliopause:main"
 
 [project.optional-dependencies]
 dev = ["pytest"]

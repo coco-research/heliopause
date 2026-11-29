@@ -1,0 +1,184 @@
+"""AC-1 / AC-1b tests for root install.sh in a fenced HOME and TMPDIR."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from atlas import __version__
+
+REPO = Path(__file__).resolve().parent.parent
+INSTALLER = REPO / "install.sh"
+TAG = "v1.0.0"
+
+
+def _clean_env(home: Path, tmp_dir: Path, path_env: str | None = None) -> dict[str, str]:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("ATLAS_", "HELIOPAUSE_", "GIT_")) and k != "PYTHONPATH"
+    }
+    env["HOME"] = str(home)
+    env["TMPDIR"] = str(tmp_dir)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    if path_env is not None:
+        env["PATH"] = path_env
+    return env
+
+
+def _local_origin(tmp_path: Path, env: dict[str, str]) -> Path:
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+    shutil.copytree(REPO / "atlas", origin / "atlas", ignore=ignore)
+    shutil.copytree(REPO / "heliopause", origin / "heliopause", ignore=ignore)
+    for cmd in (
+        ["git", "init", "-q"],
+        ["git", "add", "."],
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init"],
+        ["git", "tag", TAG],
+    ):
+        subprocess.run(cmd, cwd=origin, env=env, check=True, capture_output=True, text=True, timeout=30)
+    return origin
+
+
+def _snap(root: Path) -> dict[str, tuple]:
+    out: dict[str, tuple] = {}
+    for path in sorted(root.rglob("*")):
+        st = path.lstat()
+        rel = str(path.relative_to(root))
+        if path.is_symlink():
+            out[rel] = ("link", os.readlink(path))
+        elif path.is_dir():
+            out[rel] = ("dir", stat.S_IMODE(st.st_mode))
+        else:
+            out[rel] = ("file", stat.S_IMODE(st.st_mode), path.read_bytes())
+    return out
+
+
+def test_install_happy_path_and_idempotent(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    tmp_dir = tmp_path / "tmp"
+    home.mkdir()
+    tmp_dir.mkdir()
+    base_path = os.environ.get("PATH", "/usr/bin:/bin")
+    env = _clean_env(home, tmp_dir, path_env=base_path)
+    origin = _local_origin(tmp_path, env)
+
+    first = subprocess.run(
+        ["sh", str(INSTALLER), "--from", str(origin)],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert first.returncode == 0, first.stderr + first.stdout
+    assert "Installed. Nothing else on this Mac was changed." in first.stdout
+    assert "Next: heliopause up" in first.stdout
+    assert 'export PATH="$HOME/.local/bin:$PATH"' in first.stdout
+
+    # Nothing outside $HOME/.local was created.
+    assert [p.name for p in home.iterdir()] == [".local"]
+
+    for name in ("heliopause", "atlas"):
+        launcher = home / ".local" / "bin" / name
+        assert launcher.is_file() and os.access(launcher, os.X_OK)
+        lines = launcher.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 3 and lines[0] == "#!/bin/sh" and lines[1] == "# heliopause-launcher"
+        for flag in ("--version", "-V"):
+            got = subprocess.run(
+                [str(launcher), flag],
+                cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30,
+            )
+            assert got.returncode == 0, got.stderr
+            assert got.stdout == f"{__version__}\n" and got.stderr == ""
+
+    before = _snap(home)
+    mtimes_before = {
+        name: (home / ".local" / "bin" / name).stat().st_mtime_ns for name in ("heliopause", "atlas")
+    }
+    second = subprocess.run(
+        ["sh", str(INSTALLER), "--from", str(origin)],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert second.returncode == 0, second.stderr + second.stdout
+    assert _snap(home) == before
+    mtimes_after = {
+        name: (home / ".local" / "bin" / name).stat().st_mtime_ns for name in ("heliopause", "atlas")
+    }
+    assert mtimes_after == mtimes_before
+
+
+@pytest.mark.parametrize(
+    "tool, script",
+    [
+        ("python3", "#!/bin/sh\nexit 1\n"),
+        ("git", "#!/bin/sh\necho 'xcode-select: note: no developer tools were found' >&2\nexit 1\n"),
+    ],
+)
+def test_install_refuses_clt_stub_and_writes_nothing(tmp_path: Path, tool: str, script: str) -> None:
+    home = tmp_path / "home"
+    tmp_dir = tmp_path / "tmp"
+    stub_bin = tmp_path / "stub_bin"
+    home.mkdir()
+    tmp_dir.mkdir()
+    stub_bin.mkdir()
+    stub = stub_bin / tool
+    stub.write_text(script, encoding="utf-8")
+    stub.chmod(0o755)
+    env = _clean_env(home, tmp_dir, path_env=f"{stub_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+
+    res = subprocess.run(
+        ["sh", str(INSTALLER), "--from", str(tmp_path / "unused")],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30,
+    )
+    assert res.returncode == 1
+    expected = (
+        f"Checking {tool} ... not found. Run xcode-select --install, "
+        "wait for it to finish, then run the same command again. Nothing was installed."
+    )
+    assert expected in res.stderr
+    assert list(home.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["heliopause", "atlas"])
+def test_install_refuses_foreign_launcher_without_changing_it(tmp_path: Path, name: str) -> None:
+    home = tmp_path / "home"
+    tmp_dir = tmp_path / "tmp"
+    bin_dir = home / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    tmp_dir.mkdir()
+    foreign = bin_dir / name
+    payload = b"#!/bin/sh\necho foreign-binary\n"
+    foreign.write_bytes(payload)
+    foreign.chmod(0o755)
+
+    env = _clean_env(home, tmp_dir)
+    origin = _local_origin(tmp_path, env)
+    res = subprocess.run(
+        ["sh", str(INSTALLER), "--from", str(origin)],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30,
+    )
+    assert res.returncode == 1
+    assert f"{foreign} exists and isn't ours; nothing changed." in res.stderr
+    assert foreign.read_bytes() == payload
+    assert not (home / ".local" / "share").exists()
+
+
+def test_install_help_writes_nothing(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    tmp_dir = tmp_path / "tmp"
+    home.mkdir()
+    tmp_dir.mkdir()
+    env = _clean_env(home, tmp_dir)
+    res = subprocess.run(
+        ["sh", str(INSTALLER), "--help"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30,
+    )
+    assert res.returncode == 0
+    assert "Usage:" in res.stdout
+    assert list(home.iterdir()) == []
