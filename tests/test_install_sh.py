@@ -299,3 +299,35 @@ def test_install_rejects_upload_pack_option_injection_in_from(tmp_path: Path) ->
     # Confirms `--` passed --upload-pack=... as the repository positional arg, not a git option.
     assert "--upload-pack=" in res.stderr
     assert not (home / ".local" / "bin").exists()
+
+
+@pytest.mark.parametrize(
+    "stub_body, expected_xy",
+    [
+        ("printf '3.8.18\\n'\n", "3.8"),
+        ("printf 'warning: sitecustomize\\n' >&2\nprintf '3.8.18\\n'\n", "3.8"),
+        ("printf '2.7.18\\n'\n", "2.7"),
+    ],
+)
+def test_install_refuses_old_python3_with_version_message(
+    tmp_path: Path, stub_body: str, expected_xy: str
+) -> None:
+    home = tmp_path / "home"
+    tmp_dir = tmp_path / "tmp"
+    stub_bin = tmp_path / "stub_bin"
+    home.mkdir()
+    tmp_dir.mkdir()
+    stub_bin.mkdir()
+    stub = stub_bin / "python3"
+    stub.write_text(f"#!/bin/sh\n{stub_body}", encoding="utf-8")
+    stub.chmod(0o755)
+    env = _clean_env(home, tmp_dir, path_env=f"{stub_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+
+    res = subprocess.run(
+        ["sh", str(INSTALLER), "--from", str(tmp_path / "unused")],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30,
+    )
+    assert res.returncode == 1
+    assert f"python3 {expected_xy} found; Heliopause needs 3.9 or newer." in res.stderr
+    assert "xcode-select" not in res.stderr
+    assert list(home.iterdir()) == []

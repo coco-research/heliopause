@@ -122,11 +122,23 @@ printf 'Heliopause by Coco Research · installer for %s\n' "$VERSION"
 if ! command -v python3 >/dev/null 2>&1; then
   clt_fail python3
 fi
-py_err=$(python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>&1) || clt_fail python3
-case "$py_err" in
+py_ver=$(python3 -B -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>&1) || clt_fail python3
+case "$py_ver" in
   *xcode-select*) clt_fail python3 ;;
 esac
-py_ver=$(python3 -B -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null || printf '3.9+')
+py_ver=$(printf '%s\n' "$py_ver" | grep -E '^[0-9]+\.[0-9]+(\.[0-9]+)?$' | sed -n '1p')
+py_maj=${py_ver%%.*}
+py_rest=${py_ver#*.}
+if [ "$py_rest" = "$py_ver" ]; then
+  clt_fail python3
+fi
+py_min=${py_rest%%.*}
+case "$py_maj" in ''|*[!0-9]*) clt_fail python3 ;; esac
+case "$py_min" in ''|*[!0-9]*) clt_fail python3 ;; esac
+if [ "$py_maj" -lt 3 ] || { [ "$py_maj" -eq 3 ] && [ "$py_min" -lt 9 ]; }; then
+  printf 'python3 %s.%s found; Heliopause needs 3.9 or newer.\n' "$py_maj" "$py_min" >&2
+  exit 1
+fi
 printf 'Checking python3 ............ %s ok\n' "$py_ver"
 
 if ! command -v git >/dev/null 2>&1; then

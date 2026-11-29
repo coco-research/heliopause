@@ -315,3 +315,18 @@ def test_stop_path_redaction_30_iterations_without_flake(tmp_path, monkeypatch):
         res = harness.run("claude", "hi", str(work), 10, env=env)
         assert res.truncated is True and res.text.endswith("key=[redacted]")
         assert FAKE_KEY[:4] not in res.text
+
+
+def test_run_computes_secrets_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_KEY)
+    calls = []
+    real_secrets = harness._secrets
+
+    def _counting_secrets(child_env):
+        calls.append(child_env)
+        return real_secrets(child_env)
+
+    monkeypatch.setattr(harness, "_secrets", _counting_secrets)
+    res = harness.run("claude", "hi", str(_mk(tmp_path, "once")), 10, env={"HARNESS_FAKE": "echo_key"})
+    assert res.outcome == "ok" and res.text == "key=[redacted]\n"
+    assert len(calls) == 1
