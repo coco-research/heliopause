@@ -88,6 +88,46 @@ def test_ac1_builder_only_cursor_gets_no_context(tmp_path: Path) -> None:
     assert proc.returncode == 0 and proc.stdout == ""
 
 
+def test_cursor_workspace_roots_without_cursor_version_is_silent(tmp_path: Path) -> None:
+    lab = _lab(tmp_path, roles={"lab": "claude-code", "factory": ["cursor"]})
+    env = _env(lab, tmp_path / "home")
+    payload = {"hook_event_name": "sessionStart", "workspace_roots": [str(lab)]}
+    proc = _hook(payload, env)
+    assert proc.returncode == 0 and proc.stdout == ""
+
+
+def test_cursor_version_without_workspace_roots_is_silent(tmp_path: Path) -> None:
+    lab = _lab(tmp_path, roles={"lab": "claude-code", "factory": ["cursor"]})
+    env = _env(lab, tmp_path / "home")
+    payload = {"hook_event_name": "sessionStart", "cursor_version": "0.50.0", "workspace": str(lab)}
+    proc = _hook(payload, env)
+    assert proc.returncode == 0 and proc.stdout == ""
+
+
+def test_builder_only_claude_code_caps_long_role_brief_below_context_max(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(Path, "home", lambda: home)
+    for key in ("HELIOPAUSE_LAB", "HELIOPAUSE_HOME", "ATLAS_HOME", "GROK_HOOK_EVENT"):
+        monkeypatch.delenv(key, raising=False)
+    lab = _lab(tmp_path, roles={"lab": "cursor", "factory": ["claude-code"]})
+    monkeypatch.setenv("ATLAS_LAB", str(lab))
+
+    from atlas import role_brief
+
+    monkeypatch.setattr(role_brief, "render", lambda *_args, **_kwargs: "X" * (plugin._CONTEXT_MAX + 500))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": str(lab)})))
+    assert plugin.session_start() == 0
+    out = capsys.readouterr().out
+    text = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    assert len(text) <= plugin._CONTEXT_MAX - 1
+    assert len(text) == plugin._CONTEXT_MAX - 1
+    assert text.startswith("Heliopause role brief:\n")
+
+
 def test_ac2_claude_code_lead_keeps_full_context(tmp_path: Path) -> None:
     lab = _lab(tmp_path, roles={"lab": "claude-code", "factory": ["cursor"]})
     env = _env(lab, tmp_path / "home")
