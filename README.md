@@ -66,7 +66,7 @@ python3 -B -m atlas plugin install --host claude
 python3 -B -m atlas up
 ```
 
-`adopt --scan` prints what it found and writes one report file. It reads chat file names, sizes and times only; it never opens a chat. `adopt --apply` prints its plan first and waits for your yes before it writes anything: run it once to see the plan, then again with `--yes` when you agree (without a terminal it exits 2 and changes nothing until you re-run with `--yes`).
+`adopt --scan` prints what it found and writes one report file. It reads chat file names, sizes and times only; it never opens a chat. `adopt --apply` prints its plan first and waits for your yes before it writes anything: run it once to see the plan, then again with `--yes` when you agree.
 
 Then open <http://127.0.0.1:4300>. Check the setup with:
 

@@ -120,7 +120,7 @@ Show the human that summary. Wait until they have read it before the next step.
 
 Ask the human what to call their Lead, the main AI chat that plans the work (for example, Lead or Ada). This names the AI, not the human. Then replace Ada with that name. Use that same name in both commands below.
 
-First run this command without `--yes`. It prints the plan (the backup, the files and folders it will create or change, and the undo) and changes nothing. Without a terminal (non-TTY), it ends with `Non-interactive terminal: re-run with --yes to apply. Nothing changed.` and exits with status 2; in an interactive terminal, declining prints `Nothing changed yet.` and exits with status 1. Show that plan to the human. That non-zero exit is expected: don't add `--yes` until the human says yes.
+First run this command without `--yes`. It prints the plan (the backup, the files and folders it will create or change, and the undo) and ends with `Nothing changed yet.` Show that plan to the human. This first run exits with status 1 and prints `re-run with --yes`, because it changed nothing. That is expected: don't add `--yes` until the human says yes.
 
 ```bash
 cd ~/Heliopause && python3 -B -m atlas adopt --apply --lead-name Ada
