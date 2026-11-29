@@ -126,6 +126,23 @@ def _folders(payload: dict) -> list[str]:
     return []
 
 
+def _host(payload: dict) -> str:
+    if "cursor_version" in payload or "workspace_roots" in payload:
+        return "cursor"
+    return "claude-code"
+
+
+def _builder_only(host: str, data: dict) -> bool:
+    # ponytail: ceiling = one tool holding both a Lead-side seat and a Builder seat keeps Lead context; upgrade path = per-session role marker.
+    roles = data.get("roles")
+    if not isinstance(roles, dict):
+        return False
+    factory = roles.get("factory")
+    if not isinstance(factory, list) or not any(item == host for item in factory):
+        return False
+    return roles.get("hq") != host and roles.get("lab") != host
+
+
 def _find_lab() -> Path | None:
     """The lab the plugin serves, or None. A lab at, inside or around ~/.atlas or ~/.claude is ignored."""
     lab = _locate_lab()
@@ -203,7 +220,13 @@ def _first_run(lab: Path) -> str:
     )
 
 
-def _context(lab: Path, lead: str, first: bool = False, data: dict | None = None) -> str:
+def _context(
+    lab: Path,
+    lead: str,
+    first: bool = False,
+    data: dict | None = None,
+    host: str = "claude-code",
+) -> str:
     lines = [
         f"You are {lead}, the Heliopause Lead for this lab.",
         f"Board: {lab / 'board.md'}",
@@ -215,7 +238,7 @@ def _context(lab: Path, lead: str, first: bool = False, data: dict | None = None
     if first:
         lines.extend(["", _first_run(lab)])
     text = "\n".join(lines)
-    if isinstance(data, dict) and isinstance(data.get("roles"), dict):
+    if host == "claude-code" and isinstance(data, dict) and isinstance(data.get("roles"), dict):
         try:
             from atlas.role_brief import hook_extra
 
@@ -242,8 +265,18 @@ def _emit() -> None:
     folders = _folders(payload)
     if not any(_allowed(folder, lab, data) for folder in folders):
         return
-    in_lab = any(_inside(folder, str(lab)) for folder in folders)
-    text = _context(lab, _lead(data), first=in_lab and not _marked(data), data=data)
+    host = _host(payload)
+    if _builder_only(host, data):
+        if host != "claude-code":
+            return
+        from atlas.role_brief import render
+
+        text = f"Heliopause role brief:\n{render(lab, 'factory', data)}"
+        if len(text) >= _CONTEXT_MAX:
+            text = text[: _CONTEXT_MAX - 1]
+    else:
+        in_lab = any(_inside(folder, str(lab)) for folder in folders)
+        text = _context(lab, _lead(data), first=in_lab and not _marked(data), data=data, host=host)
     json.dump(
         {
             "hookSpecificOutput": {
