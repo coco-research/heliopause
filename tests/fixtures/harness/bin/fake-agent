@@ -22,6 +22,45 @@ def main() -> int:
     with open(os.path.join(directory, "argv.json"), "w", encoding="utf-8") as handle:
         json.dump([os.environ.get("FAKE_ARGV0", sys.argv[0])] + sys.argv[1:], handle)
 
+    if mode == "ok" and stdin.strip() == b"echo_key":
+        mode = "echo_key"
+
+    if mode == "echo_key":
+        env = os.environ
+        secret = env.get("ANTHROPIC_API_KEY") or env.get("CURSOR_API_KEY") or ""
+        if env.get("HARNESS_FAKE_SIGNED_OUT") == "1":
+            who = os.path.basename(env.get("FAKE_ARGV0", ""))
+            line = (
+                "Not logged in (%s). Authentication required.\n" % (secret,)
+                if who == "cursor-agent"
+                else "Error: Invalid API key %s. Please run /login\n" % (secret,)
+            )
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            return 1
+        partial = int(env.get("HARNESS_FAKE_PARTIAL", "0"))
+        if partial > 0:
+            sys.stdout.write("key=" + secret[:partial])
+            sys.stdout.flush()
+            time.sleep(120)
+            return 0
+        filler, json_mode = int(env.get("HARNESS_FAKE_FILLER", "0")), env.get("HARNESS_FAKE_JSON", "")
+        per_line = int(env.get("HARNESS_FAKE_PER_LINE", "1"))
+        lines, extra = int(env.get("HARNESS_FAKE_LINES", "1")), int(env.get("HARNESS_FAKE_EXTRA_LINES", "0"))
+        exit_code = int(env.get("HARNESS_FAKE_EXIT", "0"))
+        try:
+            if filler > 0:
+                sys.stdout.write("x" * (filler - 1) + "\n")
+            if json_mode in ("1", "utf8"):
+                first = json.dumps({"key": secret}, ensure_ascii=(json_mode == "1")) + "\n"
+            else:
+                first = " ".join("key=" + secret for _ in range(per_line)) + "\n"
+            sys.stdout.write(first * lines + ("key=" + secret + "\n") * extra)
+            sys.stdout.flush()
+        except BrokenPipeError:
+            return exit_code
+        return exit_code
+
     if mode == "stream":
         sys.stdout.write("alpha\n")
         sys.stdout.flush()

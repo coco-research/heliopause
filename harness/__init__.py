@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import math
 import os
 import re
@@ -13,7 +14,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
-from typing import Callable, List, Mapping, Optional
+from typing import Callable, List, Mapping, Optional, Tuple
 
 __version__ = "0.1.0"
 
@@ -51,6 +52,15 @@ _ENV_KEYS = (
     "NODE_EXTRA_CA_CERTS",
 )
 _CREDENTIAL = {"claude": "ANTHROPIC_API_KEY", "cursor": "CURSOR_API_KEY"}
+_REDACTED = "[redacted]"
+_MIN_TAIL_PREFIX = 4
+_DENY_EXACT = (
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+    "NODE_OPTIONS",
+)
+_DENY_PREFIX = ("DYLD_", "LD_")
+_DENY_SUFFIX = ("_BASE_URL", "_API_BASE", "_API_URL", "_ENDPOINT", "_HOST")
 # Hyphens stay legal inside a name (gpt-5). A leading hyphen is still a flag.
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 # ponytail: string matches. Update when a CLI changes its wording.
@@ -127,13 +137,85 @@ def _resolve(binary: str) -> str:
     return found
 
 
+def _check_env(name: str, env: Optional[Mapping[str, str]]) -> None:
+    if not env:
+        return
+    own = _CREDENTIAL[name].upper()
+    other_creds = {cred.upper() for cred in _CREDENTIAL.values() if cred.upper() != own}
+    for key in env:
+        upper = key.upper()
+        if (
+            upper in other_creds
+            or upper in _DENY_EXACT
+            or upper.startswith(_DENY_PREFIX)
+            or upper.endswith(_DENY_SUFFIX)
+        ):
+            raise ValueError("env key not allowed: %s" % (key,))
+
+
+def _secrets(child_env: Mapping[str, str]) -> Tuple[str, ...]:
+    cred_names = {cred.upper() for cred in _CREDENTIAL.values()}
+    forms: List[str] = []
+    seen = set()
+    for key, value in child_env.items():
+        if key.upper() not in cred_names or not value:
+            continue
+        if "\n" in value or "\r" in value:
+            raise ValueError("credential has a line break: %s" % (key,))
+        for candidate in (
+            value,
+            json.dumps(value)[1:-1],
+            json.dumps(value, ensure_ascii=False)[1:-1],
+        ):
+            if candidate and candidate not in seen:
+                seen.add(candidate)
+                forms.append(candidate)
+    forms.sort(key=len, reverse=True)
+    return tuple(forms)
+
+
+def _redact_tail(text: str, forms: Tuple[str, ...]) -> str:
+    # Strip trailing U+FFFD too, in case a byte cut split a multi-byte UTF-8 credential character.
+    bases = (text, text.rstrip("\ufffd")) if text.endswith("\ufffd") else (text,)
+    for base in bases:
+        best = 0
+        base_len = len(base)
+        for form in forms:
+            limit = min(base_len, len(form) - 1)
+            if limit < _MIN_TAIL_PREFIX or limit <= best:
+                continue
+            for size in range(limit, max(best, _MIN_TAIL_PREFIX - 1), -1):
+                if base.endswith(form[:size]):
+                    best = size
+                    break
+        if best >= _MIN_TAIL_PREFIX:
+            return base[:-best] + _REDACTED
+    return text
+
+
+# ponytail: ceiling = exact per-line match (plus >=4-char final tail prefix); misses encoded,
+# reversed, space-split, or stream-json delta-split credentials; upgrade path = vendor-side
+# scoped keys or cross-line buffered redaction.
+def _redact(text: str, forms: Tuple[str, ...], *, final: bool = False) -> str:
+    if not forms or not text:
+        return text
+    for form in forms:
+        if form in text:
+            text = text.replace(form, _REDACTED)
+    if final:
+        text = _redact_tail(text, forms)
+    return text
+
+
 def _child_env(name: str, env: Optional[Mapping[str, str]]) -> dict:
+    _check_env(name, env)
     child = {key: os.environ[key] for key in _ENV_KEYS if key in os.environ}
     credential = _CREDENTIAL[name]
     if credential in os.environ:
         child[credential] = os.environ[credential]
     if env:
         child.update(env)
+    _secrets(child)
     return child
 
 
@@ -255,6 +337,8 @@ def run(
     if len(prompt.encode("utf-8", "replace")) > _MAX_PROMPT_BYTES:
         raise ValueError("prompt exceeds %s bytes" % (_MAX_PROMPT_BYTES,))
     argv = _argv(name, model, force)
+    child_env = _child_env(name, env)
+    secret_forms = _secrets(child_env)
     if lock_dir is not None and not os.path.isdir(lock_dir):
         raise ValueError("lock_dir does not exist")
     binary = argv[0]
@@ -287,7 +371,7 @@ def run(
         proc = subprocess.Popen(
             argv,
             cwd=cwd,
-            env=_child_env(name, env),
+            env=child_env,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -316,8 +400,8 @@ def run(
         got = 0
         pending = b""
 
-        def emit(piece: bytes) -> None:
-            text = piece.decode("utf-8", "replace")
+        def emit(piece: bytes, *, final: bool = False) -> None:
+            text = _redact(piece.decode("utf-8", "replace"), secret_forms, final=final)
             parts.append(text)
             if on_delta is not None:
                 on_delta(text)
@@ -342,7 +426,7 @@ def run(
                     _signal_group(proc.pid, signal.SIGKILL)
                     break
             if pending:
-                emit(pending)
+                emit(pending, final=True)
         except Exception as exc:
             errors.append(exc)
             _signal_group(proc.pid, signal.SIGKILL)

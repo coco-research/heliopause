@@ -60,10 +60,10 @@ def _parent_path_has_fakes(monkeypatch):
 
 
 def _env(mode: str) -> dict:
-    env = os.environ.copy()
-    env["PATH"] = str(BIN) + os.pathsep + env.get("PATH", "")
-    env["HARNESS_FAKE"] = mode
-    return env
+    return {
+        "PATH": str(BIN) + os.pathsep + os.environ.get("PATH", ""),
+        "HARNESS_FAKE": mode,
+    }
 
 
 def _argv_seen(cwd: Path) -> list:
