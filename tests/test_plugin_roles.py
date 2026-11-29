@@ -123,9 +123,33 @@ def test_builder_only_claude_code_caps_long_role_brief_below_context_max(
     assert plugin.session_start() == 0
     out = capsys.readouterr().out
     text = json.loads(out)["hookSpecificOutput"]["additionalContext"]
-    assert len(text) <= plugin._CONTEXT_MAX - 1
     assert len(text) == plugin._CONTEXT_MAX - 1
     assert text.startswith("Heliopause role brief:\n")
+
+
+def test_builder_only_claude_code_fails_soft_when_role_brief_raises(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(Path, "home", lambda: home)
+    for key in ("HELIOPAUSE_LAB", "HELIOPAUSE_HOME", "ATLAS_HOME", "GROK_HOOK_EVENT"):
+        monkeypatch.delenv(key, raising=False)
+    lab = _lab(tmp_path, roles={"lab": "cursor", "factory": ["claude-code"]})
+    monkeypatch.setenv("ATLAS_LAB", str(lab))
+
+    from atlas import role_brief
+
+    def _boom(*_args, **_kwargs) -> str:
+        raise RuntimeError("broken role brief")
+
+    monkeypatch.setattr(role_brief, "render", _boom)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": str(lab)})))
+    plugin._emit()
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "role brief failed" in captured.err
 
 
 def test_ac2_claude_code_lead_keeps_full_context(tmp_path: Path) -> None:

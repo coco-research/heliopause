@@ -269,9 +269,14 @@ def _emit() -> None:
     if _builder_only(host, data):
         if host != "claude-code":
             return
-        from atlas.role_brief import render
+        try:
+            from atlas.role_brief import render
 
-        text = f"Heliopause role brief:\n{render(lab, 'factory', data)}"
+            brief = render(lab, "factory", data)
+        except Exception as err:
+            print(f"atlas plugin: role brief failed: {err}", file=sys.stderr)
+            return
+        text = f"Heliopause role brief:\n{brief}"
         if len(text) >= _CONTEXT_MAX:
             text = text[: _CONTEXT_MAX - 1]
     else:
