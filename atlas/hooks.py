@@ -32,6 +32,7 @@ fi
 # Checked before the rest of the hook. Claude Code and Cursor never set GROK_HOOK_EVENT.
 _GROK_PREAMBLE = r"""# https://docs.x.ai/build/features/hooks — non-empty GROK_HOOK_EVENT is a Grok Build session.
 if [ -n "${GROK_HOOK_EVENT:-}" ]; then
+  umask 077
   _gg_trim() {
     _gg_v=$1
     while :; do

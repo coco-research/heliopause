@@ -293,3 +293,23 @@ def test_sources_name_the_doc_and_not_grok_secrets() -> None:
         assert DOC in text
         assert "auth.json" not in text
         assert "XAI_API_KEY" not in text
+
+
+@pytest.mark.parametrize("entry", ("atlas-hook-start", "atlas-recall-hook", "session-start.sh"))
+def test_grok_hook_branch_creates_owner_only_log_under_permissive_umask(
+    lab_env: tuple[Path, Path], entry: str
+) -> None:
+    home, lab = lab_env
+    script = (
+        ROOT / "plugin" / "heliopause" / "hooks" / "session-start.sh"
+        if entry == "session-start.sh"
+        else _generated(home, lab, entry)
+    )
+    env = _env(home, lab, GROK_HOOK_EVENT="SessionStart")
+    cmd = ["sh", "-c", 'umask 022; exec sh "$1"', "_", str(script)] if entry == "session-start.sh" else ["sh", "-c", 'umask 022; exec "$1"', "_", str(script)]
+    proc = subprocess.run(cmd, input=json.dumps({"cwd": str(lab)}) + "\n", capture_output=True, text=True, env=env, cwd=str(lab), timeout=20)
+    _assert_quiet(proc)
+    logs_dir = lab / "logs"
+    log_file = logs_dir / "grok-hooks.log"
+    assert logs_dir.is_dir() and (logs_dir.stat().st_mode & 0o777) == 0o700
+    assert log_file.is_file() and (log_file.stat().st_mode & 0o777) == 0o600
