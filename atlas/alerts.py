@@ -253,7 +253,7 @@ def _ui_match(got: object, want: str) -> bool:
         return False
     return hmac.compare_digest(got.encode("utf-8", "surrogateescape"), want.encode("utf-8"))
 
-def _ui_gate(nonce: str, headers, rfile, port: int) -> tuple[int, dict] | dict:
+def _ui_gate(nonce: str, headers, rfile, port: int, *, max_bytes: int = _UI_BODY) -> tuple[int, dict] | dict:
     """Page-only POST gate: same-origin, nonce, JSON, a small body. Returns the parsed object, or the error to send."""
     # WHY: the browser never sees the file token. A foreign page cannot read the nonce (no CORS) and cannot mint this Origin.
     origins = headers.get_all("Origin") or []
@@ -270,7 +270,7 @@ def _ui_gate(nonce: str, headers, rfile, port: int) -> tuple[int, dict] | dict:
     if len(types) != 1 or _JSON.match(types[0].strip()) is None:
         return _err(403, "content type")
     length = _length(headers)
-    if length is None or length > _UI_BODY:
+    if length is None or length > max_bytes:
         return _err(403, "length")
     raw = rfile.read(length)
     if len(raw) != length:

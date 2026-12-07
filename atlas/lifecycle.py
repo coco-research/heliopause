@@ -108,23 +108,13 @@ def board_line(lab: Path, text: str) -> None:
     _board(lab, f"{_stamp(lab)} · {one}")
 
 def echo_job(lab: Path) -> bool:
-    done_dir = lab / "queue" / "done"
-    try:
-        if labfs.check(lab, "queue/done", folder=True) and any(done_dir.glob("echo-*.md")):
-            return False
-    except labfs.Refused:
-        pass  # the writes below refuse it with the path named
-    stamp, name = _stamp(lab), "echo-hello.md"
-    front = f"---\nid: echo-hello\nfrom: Owner\nto: Worker\ntype: job\ncreated: {stamp}\n---\n"
-    inbox, running, done = f"queue/inbox/{name}", f"queue/running/{name}", f"queue/done/{name}"
-    for rel in ("queue/inbox", "queue/running", "queue/done"):
-        labfs.makedirs(lab, rel)
-    # Every step through labfs: no link in the queue folders or at these names is followed.
-    labfs.write(lab, inbox, front.encode("utf-8"), new_only=True)
-    labfs.rename(lab, inbox, running)
+    from atlas import roles
+
+    if roles.has_echo(lab, "factory", roles.ECHO_SUMMARY):
+        return False
+    stamp = _stamp(lab)
+    roles.echo(lab, "factory", roles.ECHO_SUMMARY)
     _board(lab, f"{stamp} · Worker · working · Echo job started")
-    labfs.rename(lab, running, done)
-    labfs.write(lab, done, (front + "echo: hello\n").encode("utf-8"))
     _board(lab, f"{stamp} · Worker · done · Echo job delivered")
     return True
 

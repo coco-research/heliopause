@@ -105,6 +105,7 @@
     var tool = ref && ref.tool;
     var list = (seats && role && seats[role]) || [];
     var i;
+    if (tool === "heliopause" || tool === "you") return "You";
     if (tool) {
       for (i = 0; i < list.length; i++) {
         if (list[i].tool === tool && list[i].name) return list[i].name;
@@ -113,6 +114,14 @@
     }
     if (list.length === 1 && list[0].name) return list[0].name;
     return roleWord(role);
+  }
+
+  function firstNodeLabel(role) {
+    var nodes = (HP.rolesState && HP.rolesState.nodes) || [];
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i] && nodes[i].role === role && nodes[i].label) return nodes[i].label;
+    }
+    return "";
   }
 
   function mark(shape, word, cls) {
@@ -161,9 +170,11 @@
     var counts = data.counts || {};
     var msgs = counts.messages_today || 0;
     var repos = counts.repos || 0;
+    var done = counts.jobs_done_today || 0;
     var head = nWord(msgs, "message", "messages") + " today · ";
-    if (blank) return head + nWord(counts.tools_connected || 0, "tool", "tools") + " connected · " + nWord(repos, "repo", "repos");
-    return head + nWord(jobsMoving(moving), "job", "jobs") + " moving · " + nWord(repos, "repo", "repos");
+    var tail = done > 0 ? " · queue " + done + " done" : "";
+    if (blank) return head + nWord(counts.tools_connected || 0, "tool", "tools") + " connected · " + nWord(repos, "repo", "repos") + tail;
+    return head + nWord(jobsMoving(moving), "job", "jobs") + " moving · " + nWord(repos, "repo", "repos") + tail;
   }
 
   function factoryWaiting(data) {
@@ -268,6 +279,10 @@
       var drawn = "";
       var sheet = false;
       var dirty = false;
+      var composerOpen = false;
+      var lastSentId = "";
+      var lastDelivered = null;
+      var legacyDismissed = false;
       var untrap = null;
       var timer = null;
       var dead = false;
@@ -293,12 +308,78 @@
         return (downAt || "") + "\n" + canon(data);
       }
 
+      function isLegacyHidden() {
+        if (legacyDismissed) return true;
+        try { return typeof localStorage !== "undefined" && localStorage.getItem("heliopause.legacy-banner") === "hidden"; }
+        catch (e) { return false; }
+      }
+
+      function legacyBanner() {
+        var box = el("div", "note-box hp-legacy-banner");
+        var p = el("p");
+        var mk = el("span", "mk");
+        mk.setAttribute("aria-hidden", "true");
+        mk.textContent = "◇";
+        p.appendChild(mk);
+        var b = el("b");
+        b.textContent = "Existing ~/.atlas setup found.";
+        p.appendChild(b);
+        p.appendChild(document.createTextNode(" Heliopause 1.0 is reading your existing "));
+        var c1 = el("span", "mono"); c1.textContent = "~/.atlas"; p.appendChild(c1);
+        p.appendChild(document.createTextNode(" and "));
+        var c2 = el("span", "mono"); c2.textContent = "~/atlas-lab"; p.appendChild(c2);
+        p.appendChild(document.createTextNode(" data with zero changes. Your "));
+        var c3 = el("span", "mono"); c3.textContent = "atlas"; p.appendChild(c3);
+        p.appendChild(document.createTextNode(" command still works as an alias. Run "));
+        var cmd = el("code", "k"); cmd.textContent = "heliopause migrate"; p.appendChild(cmd);
+        p.appendChild(document.createTextNode(" whenever you want to move to "));
+        var c4 = el("span", "mono"); c4.textContent = "~/.heliopause"; p.appendChild(c4);
+        p.appendChild(document.createTextNode("."));
+        box.appendChild(p);
+        var acts = el("div", "acts");
+        var keep = el("button", "btn btn-accent");
+        keep.type = "button";
+        keep.setAttribute("data-action", "keep-legacy");
+        keep.textContent = "Keep using ~/.atlas";
+        keep.addEventListener("click", function () {
+          legacyDismissed = true;
+          try { localStorage.setItem("heliopause.legacy-banner", "hidden"); } catch (e) {}
+          if (box.parentNode) box.parentNode.removeChild(box);
+        });
+        var planBtn = el("button", "btn");
+        planBtn.type = "button";
+        planBtn.setAttribute("data-action", "view-migrate-plan");
+        planBtn.textContent = "View migrate plan";
+        var det = el("details", "migrate-details");
+        var sum = el("summary");
+        sum.textContent = "Migrate dry-run command";
+        var dp = el("p");
+        dp.appendChild(document.createTextNode("Run "));
+        var dry = el("code", "k"); dry.textContent = "heliopause migrate --dry-run"; dp.appendChild(dry);
+        dp.appendChild(document.createTextNode(" in a terminal to see the copy plan. Your old folders stay untouched and a backup is made first. Nothing runs from this page."));
+        det.appendChild(sum);
+        det.appendChild(dp);
+        planBtn.addEventListener("click", function () { det.open = !det.open; });
+        acts.appendChild(keep);
+        acts.appendChild(planBtn);
+        box.appendChild(acts);
+        box.appendChild(det);
+        return box;
+      }
+
+      function openComposer() {
+        composerOpen = true;
+        lastDelivered = null;
+        if (last) draw(last, stoppedAt);
+      }
+
       function draw(data, downAt) {
         if (dead) return;
         drawn = viewKey(data, downAt);
         while (root.firstChild) root.removeChild(root.firstChild);
         var rolesState = HP.rolesState || {};
         if (rolesState.mode === "sample") root.appendChild(modeBar(rolesState));
+        else if (rolesState.migration && rolesState.migration.legacy && !isLegacyHidden()) root.appendChild(legacyBanner());
         var head = pageHead(data, downAt);
         root.appendChild(head);
         if (downAt) root.appendChild(banner(downAt));
@@ -324,6 +405,11 @@
         what.appendChild(b);
         what.appendChild(desc);
         var acts = el("div", "acts");
+        var sendBtn = el("button", "btn btn-accent");
+        sendBtn.type = "button";
+        sendBtn.setAttribute("data-action", "open-test-composer");
+        sendBtn.textContent = "Send a test message";
+        sendBtn.addEventListener("click", openComposer);
         var sw = el("button", "btn");
         sw.type = "button";
         sw.setAttribute("data-action", "switch-to-own");
@@ -337,6 +423,7 @@
             sw.disabled = false;
           }
         });
+        acts.appendChild(sendBtn);
         acts.appendChild(sw);
         bar.appendChild(what);
         bar.appendChild(acts);
@@ -358,7 +445,7 @@
             return;
           }
           last = next;
-          if (sheet) {
+          if (sheet || composerOpen) {
             dirty = true;
             setLive(null);
             return;
@@ -368,7 +455,7 @@
           if (dead) return;
           if (!stoppedAt) stoppedAt = localHM();
           if (viewKey(last, stoppedAt) === drawn) return;
-          if (sheet) {
+          if (sheet || composerOpen) {
             dirty = true;
             setLive(stoppedAt);
             return;
@@ -841,39 +928,74 @@
         h2.textContent = "Moving now";
         head.appendChild(h2);
         if (moving.length) {
+          var acts = el("div", "acts");
+          var cta = el("button", "btn btn-sm");
+          cta.type = "button";
+          cta.setAttribute("data-action", "open-test-composer");
+          cta.textContent = "Send a test message";
+          cta.addEventListener("click", openComposer);
+          acts.appendChild(cta);
           var all = el("a", "link");
           all.href = "#/messages";
           all.textContent = "All messages";
-          head.appendChild(all);
+          acts.appendChild(all);
+          head.appendChild(acts);
         }
         sec.appendChild(head);
+        if (composerOpen && HP.composer && typeof HP.composer.mount === "function") {
+          HP.composer.mount(sec, {
+            api: ctx.api,
+            rolesState: HP.rolesState || {},
+            delivered: lastDelivered,
+            onCancel: function () {
+              composerOpen = false;
+              lastDelivered = null;
+              if (last) draw(last, stoppedAt);
+            },
+            onDelivered: function (res, target) {
+              lastSentId = res && res.id ? res.id : "";
+              return ctx.api("/api/now").then(function (fresh) {
+                last = fresh || last;
+                var total = fresh && fresh.counts ? fresh.counts.messages_today : undefined;
+                lastDelivered = { res: res, target: target, totalMsgs: total };
+                draw(last, null);
+                return total;
+              }, function () { return undefined; });
+            }
+          });
+        }
         if (!moving.length) {
           var p = el("p", "empty");
           p.appendChild(document.createTextNode("No messages yet today. When Planner sends Builder a job, it shows here. "));
-          var a = el("a", "link");
-          a.href = "#/now";
-          a.textContent = "Send a test message";
-          p.appendChild(a);
+          var btn = el("button", "btn btn-sm");
+          btn.type = "button";
+          btn.setAttribute("data-action", "open-test-composer");
+          btn.textContent = "Send a test message";
+          btn.addEventListener("click", openComposer);
+          p.appendChild(btn);
           sec.appendChild(p);
           return sec;
         }
         var list = el("div", "msgs");
+        list.setAttribute("aria-live", "polite");
         for (var i = 0; i < moving.length; i++) list.appendChild(msgRow(moving[i], data));
         sec.appendChild(list);
         return sec;
       }
 
       function msgRow(m, data) {
-        var row = el("div", "msg" + (m.state === "failed" ? " fail" : ""));
+        var isNew = lastSentId && m.id === lastSentId;
+        var row = el("div", "msg" + (m.state === "failed" ? " fail" : "") + (isNew ? " new" : ""));
         var t = el("span", "t");
         t.textContent = clock(m.ts);
+        var isTest = !!(m.from && m.from.tool === "heliopause");
         var flow = el("span", "ft");
         var from = el("b");
-        from.textContent = person(data.seats, m.from);
+        from.textContent = isTest ? "You" : person(data.seats, m.from);
         var ar = el("span", "ar");
         ar.textContent = "→";
         var to = el("b");
-        to.textContent = person(data.seats, m.to);
+        to.textContent = isTest ? (firstNodeLabel(m.to && m.to.role) || person(data.seats, m.to)) : person(data.seats, m.to);
         flow.appendChild(from);
         flow.appendChild(ar);
         flow.appendChild(to);
@@ -881,10 +1003,10 @@
         var s = el("span");
         s.textContent = m.summary || "";
         var repo = el("span", "repo");
-        repo.textContent = m.repo || "";
+        repo.textContent = isTest ? "local" : (m.repo || "");
         sum.appendChild(s);
         sum.appendChild(repo);
-        var via = toolList(m);
+        var via = isTest ? "test message" : toolList(m);
         if (via) {
           var chip = el("span", "repo");
           chip.textContent = via;

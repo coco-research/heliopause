@@ -337,6 +337,18 @@
 .hp .note-box p { max-width: 82ch; }
 .hp .note-box b { color: var(--ink); }
 .hp .note-box .mk { font-family: var(--mono); color: var(--amber); margin-right: 6px; }
+.hp code.k { font: 400 13px/18px var(--mono); background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
+.hp .compose { display: grid; gap: 12px; margin-top: 14px; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-tile); background: var(--surface); }
+.hp .compose .fields { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px; }
+.hp .compose label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.hp .compose .field { min-height: 40px; width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--paper); color: var(--ink); font: 14px/20px var(--font); }
+.hp .compose .count { font: 400 12px/16px var(--mono); color: var(--ink-3); }
+.hp .compose .cfoot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.hp .compose .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hp .compose-feedback { display: grid; gap: 8px; }
+.hp .msg.new { background: var(--blue-soft); border-radius: var(--r-ctl); }
+.hp .migrate-details { margin-top: 4px; font-size: 13px; line-height: 20px; color: var(--ink-2); }
+.hp .migrate-details summary { cursor: pointer; font-weight: 600; color: var(--ink); list-style: none; }
 .hp .skel { display: block; height: 14px; border-radius: 6px; background: var(--surface); }
 .hp .skel-stack { display: grid; gap: 10px; padding: 18px 2px; }
 .hp .skel-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; padding-top: 16px; }

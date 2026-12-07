@@ -271,7 +271,7 @@ def test_now_counts_needs_you_and_seats(tmp_path: Path) -> None:
     assert body["generated"] == "2026-10-22T16:00:00Z"
     assert body["github"] is True
     assert body["sentence"] == "2 asks are waiting on you, and 1 job failed."
-    assert body["counts"] == {"messages_today": 7, "tools_connected": 3, "repos": 4}
+    assert body["counts"] == {"messages_today": 7, "jobs_done_today": 0, "tools_connected": 3, "repos": 4}
     assert _ids(body["needs_you"]) == [mid(1), mid(2)]
     assert _ids(body["moving"]) == [mid(7), mid(5), mid(4), mid(3), mid(2), mid(8), mid(9)]
     you, reviewer = body["seats"]["hq"]
@@ -366,7 +366,7 @@ def test_empty_day_with_idle_tools(tmp_path: Path) -> None:
     _card(tmp_path, "claude-code", "s", "idle", "2026-10-22T15:59:00Z")
     body = now(tmp_path, now=CLOCK)
     assert body["sentence"] == "Nothing yet. Your tools are connected and idle."
-    assert body["counts"] == {"messages_today": 0, "tools_connected": 2, "repos": 2}
+    assert body["counts"] == {"messages_today": 0, "jobs_done_today": 0, "tools_connected": 2, "repos": 2}
     assert body["needs_you"] == [] and body["moving"] == []
     assert body["seats"]["hq"][0]["state"] == "idle"
     assert body["github"] is False

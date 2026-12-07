@@ -457,6 +457,9 @@ def _counts(lab: Path, msgs: list[dict], cards: dict[str, list[dict]], zone, day
     """The counts block shared by now(), today(), and repos()."""
     return {
         "messages_today": sum(1 for msg in msgs if _day(_when(msg), zone) == day),
+        "jobs_done_today": sum(
+            1 for msg in msgs if msg.get("kind") == "job" and msg.get("state") == "done" and _day(_when(msg), zone) == day
+        ),
         "tools_connected": len(cards),
         "repos": len(_known_repos(lab, msgs, cards)),
     }

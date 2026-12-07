@@ -113,18 +113,19 @@ if nodes != ["lead", "owner", "worker"]:
 ' "$PORT"
 
 "$PY" -B -c '
+import json
 from pathlib import Path
 import sys
 
 lab = Path(sys.argv[1]) / "heliopause-lab"
 if not lab.exists():
     lab = Path(sys.argv[1]) / "atlas-lab"
-echoes = list((lab / "queue" / "done").glob("echo-*.md"))
+echoes = list((lab / ".heliopause" / "done" / "factory").glob("m-*.json"))
 if not echoes:
-    sys.exit("no echo job found in queue/done")
-text = echoes[0].read_text(encoding="utf-8")
-if "echo: hello" not in text:
-    sys.exit(f"no echo reply in {echoes[0]}")
+    sys.exit("no echo job found in .heliopause/done/factory")
+msg = json.loads(echoes[0].read_text(encoding="utf-8"))
+if msg.get("state") != "done" or "Checking the round trip" not in msg.get("summary", ""):
+    sys.exit(f"unexpected echo message in {echoes[0]}: {msg}")
 ' "$H"
 
 "$PY" -B -m atlas doctor --port "$PORT" >/dev/null
