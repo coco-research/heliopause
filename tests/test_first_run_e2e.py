@@ -135,17 +135,17 @@ def test_first_run_sample_message_setup_and_errors(tmp_path: Path):
             assert "#/welcome" in page.url
             _set_theme(page, "dark"); page.reload(wait_until="networkidle")
             assert page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "dark"
-            _check_and_shot(page, "first-run-1")
+            _check_and_shot(page, "welcome-dark")
 
             # Read-only TMPDIR -> 507 alert, own lab untouched; loading skeleton during switch
             tmpdir.chmod(0o555); log["allow_errors"] = True
             page.locator('[data-action="open-sample"]').click()
             err_box = page.locator('.hp-sample-err[role="alert"]'); err_box.wait_for(timeout=5000)
             assert "The sample company didn't open." in err_box.inner_text() and _tree_hash(lab) == lab_before
-            _check_and_shot(page, "frame-4e")
+            _check_and_shot(page, "sample-unavailable")
             page.evaluate("() => window.HP.renderLoading(document.getElementById('hp-view'), 'Opening Sample Company...')")
             page.locator(".skel").first.wait_for(timeout=3000)
-            _check_and_shot(page, "frame-4b")
+            _check_and_shot(page, "sample-loading")
             page.reload(wait_until="networkidle"); tmpdir.chmod(0o700); log["allow_errors"] = False
 
             # Open Sample Company (<= 2 clicks, < 10s)
@@ -155,7 +155,7 @@ def test_first_run_sample_message_setup_and_errors(tmp_path: Path):
             assert (time.monotonic() - t0) < 10.0 and _tree_hash(lab) == lab_before
             sub_txt = page.locator(".sub").inner_text()
             assert "Acme Studio" in page.locator(".modebar").inner_text() and "3 messages today" in sub_txt and "queue 1 done" in sub_txt
-            _check_and_shot(page, "frame-1")
+            _check_and_shot(page, "sample-open")
 
             # Send a test message -> focus -> Delivered -> 4 messages today, You -> Builder
             page.locator('.modebar [data-action="open-test-composer"]').click()
@@ -163,10 +163,10 @@ def test_first_run_sample_message_setup_and_errors(tmp_path: Path):
             page.wait_for_function("() => document.activeElement && document.activeElement.id === 'hp-compose-msg'", timeout=3000)
             page.locator('[data-action="submit-test-message"]').click()
             ok = page.locator('.compose .result.ok[role="status"]'); ok.wait_for(timeout=5000)
-            assert "Delivered" in ok.inner_text() and "Builder answered in" in ok.inner_text()
+            assert "Delivered" in ok.inner_text() and "went through Builder's queue in" in ok.inner_text()
             assert "4 messages today" in page.locator(".sub").inner_text() and "queue 2 done" in page.locator(".sub").inner_text()
             assert "You → Builder" in _flat(page.locator(".msg.new"))
-            _check_and_shot(page, "frame-2")
+            _check_and_shot(page, "message-sent")
 
             # Server restart rotates nonce -> 403 -> Reload page recovers
             _stop_server(proc)
@@ -176,7 +176,7 @@ def test_first_run_sample_message_setup_and_errors(tmp_path: Path):
             bad = page.locator('.compose .result.bad[role="alert"]'); bad.wait_for(timeout=5000)
             assert "Not sent." in bad.inner_text()
             page.locator('[data-action="reload-page"]').wait_for(timeout=3000)
-            _check_and_shot(page, "frame-4d")
+            _check_and_shot(page, "expired-key")
             log["allow_errors"] = False
             page.locator('[data-action="reload-page"]').click()
             page.locator(".modebar").wait_for(timeout=5000)
@@ -199,7 +199,7 @@ def test_first_run_sample_message_setup_and_errors(tmp_path: Path):
             assert "Visible right away in Now: 1 message today · 1 queue done" in txt
             open_now = page.get_by_role("link", name="Open Now (1 message)")
             assert open_now.evaluate("el => el === document.activeElement")
-            _check_and_shot(page, "frame-3")
+            _check_and_shot(page, "setup-complete")
             open_now.click(); page.locator(".sub").wait_for(timeout=5000)
             assert "1 message today" in page.locator(".sub").inner_text() and "You → Worker" in _flat(page.locator(".msgs"))
             assert not (log["console"] or log["page"] or log["external"] or log["favicon"]), log
@@ -236,7 +236,7 @@ def test_legacy_banner_and_offline_recovery(tmp_path: Path):
             assert "#/welcome" not in page.url
             page.locator('[data-action="view-migrate-plan"]').click()
             assert "heliopause migrate --dry-run" in page.locator(".migrate-details").inner_text()
-            _check_and_shot(page, "frame-4a")
+            _check_and_shot(page, "legacy-banner")
             page.locator('[data-action="keep-legacy"]').click()
             assert page.locator(".hp-legacy-banner").count() == 0
             page.reload(wait_until="networkidle"); page.locator(".sub").wait_for(timeout=5000)
@@ -247,7 +247,7 @@ def test_legacy_banner_and_offline_recovery(tmp_path: Path):
             log["allow_errors"] = True; _stop_server(proc); proc = None
             down = page.locator('.down[role="alert"]'); down.wait_for(timeout=9000)
             assert "heliopause up" in down.inner_text() and f"127.0.0.1:{port}" in down.inner_text()
-            _check_and_shot(page, "frame-4c")
+            _check_and_shot(page, "offline-recovery")
             proc = _start_server(home, tmpdir, port); log["allow_errors"] = False
             down.get_by_role("button", name="Retry").click()
             page.wait_for_function("() => !document.querySelector('.down')", timeout=5000)
