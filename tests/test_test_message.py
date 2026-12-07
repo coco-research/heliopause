@@ -1,4 +1,4 @@
-"""AC-3, AC-3b, ADV-1 (/api/test-message), ADV-5, and roles.echo idempotency tests."""
+"""Test-message round trip, origin and payload validation, and idempotent echo tests."""
 
 from __future__ import annotations
 
@@ -77,14 +77,14 @@ def test_test_message_roundtrip_guards_and_p95(tmp_path: Path) -> None:
         assert code == 200 and before_now["counts"]["messages_today"] == 3 and before_now["counts"]["jobs_done_today"] == 1
         before_snap = _snap(sample_lab)
 
-        # ADV-1: missing/stale nonce, foreign Origin, cross-site Sec-Fetch-Site -> 403, zero writes.
+        # Missing/stale nonce, foreign Origin, cross-site Sec-Fetch-Site -> 403, zero writes.
         payload = json.dumps({"to": "factory", "text": "hi"}).encode()
         assert _req(port, "POST", "/api/test-message", payload, {**gate, "X-Atlas-UI": "stale"})[0] == 403
         assert _req(port, "POST", "/api/test-message", payload, {k: v for k, v in gate.items() if k != "X-Atlas-UI"})[0] == 403
         assert _req(port, "POST", "/api/test-message", payload, {**gate, "Origin": "https://evil.test"})[0] == 403
         assert _req(port, "POST", "/api/test-message", payload, {**gate, "Sec-Fetch-Site": "cross-site"})[0] == 403
 
-        # ADV-5: 201 chars or line break -> 400; 2 KB body -> 403; unknown role -> 400; zero writes.
+        # 201 chars or line break -> 400; 2 KB body -> 403; unknown role -> 400; zero writes.
         assert _req(port, "POST", "/api/test-message", json.dumps({"to": "factory", "text": "x" * 201}).encode(), gate)[0] == 400
         assert _req(port, "POST", "/api/test-message", json.dumps({"to": "factory", "text": "a\nb"}).encode(), gate)[0] == 400
         assert _req(port, "POST", "/api/test-message", json.dumps({"to": "factory", "text": "a\rb"}).encode(), gate)[0] == 400
@@ -93,7 +93,7 @@ def test_test_message_roundtrip_guards_and_p95(tmp_path: Path) -> None:
         assert _req(port, "POST", "/api/test-message", json.dumps({"to": "factory", "text": "a", "pad": "z" * 2048}).encode(), gate)[0] == 403
         assert _snap(sample_lab) == before_snap
 
-        # AC-3: valid send -> 201, counts +1, file exists at returned path.
+        # Valid send -> 201, counts +1, file exists at returned path.
         code, res = _req(port, "POST", "/api/test-message", payload, gate)
         assert code == 201 and res["ok"] is True and res["id"].startswith("m-")
         assert isinstance(res["ms"], int) and res["ms"] >= 0

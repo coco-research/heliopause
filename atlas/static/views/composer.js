@@ -1,4 +1,4 @@
-/* Inline test-message composer (FRAME 2) and expired-key error state (FRAME 4D). */
+/* Inline test-message composer and expired-key error state. */
 (function () {
   var HP = window.HP || (window.HP = {});
   var DEFAULT_TEXT = "Hello from Now. Checking the local queue round trip.";

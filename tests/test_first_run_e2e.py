@@ -129,7 +129,7 @@ def test_first_run_sample_message_setup_and_errors(tmp_path: Path):
             page = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
             log = _attach_guards(page)
 
-            # FIRST RUN 1 + theme persistence across reload + favicon 200
+            # Welcome screen, theme persistence across reload, and SVG favicon 200
             page.goto(base, wait_until="networkidle")
             page.locator('[data-action="open-sample"]').wait_for(timeout=5000)
             assert "#/welcome" in page.url
@@ -137,7 +137,7 @@ def test_first_run_sample_message_setup_and_errors(tmp_path: Path):
             assert page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "dark"
             _check_and_shot(page, "first-run-1")
 
-            # FRAME 4E: read-only TMPDIR -> 507 alert, own lab untouched; FRAME 4B: loading skeleton
+            # Read-only TMPDIR -> 507 alert, own lab untouched; loading skeleton during switch
             tmpdir.chmod(0o555); log["allow_errors"] = True
             page.locator('[data-action="open-sample"]').click()
             err_box = page.locator('.hp-sample-err[role="alert"]'); err_box.wait_for(timeout=5000)
@@ -148,7 +148,7 @@ def test_first_run_sample_message_setup_and_errors(tmp_path: Path):
             _check_and_shot(page, "frame-4b")
             page.reload(wait_until="networkidle"); tmpdir.chmod(0o700); log["allow_errors"] = False
 
-            # FRAME 1: Open Sample Company (<= 2 clicks, < 10s)
+            # Open Sample Company (<= 2 clicks, < 10s)
             t0 = time.monotonic(); log["allow_errors"] = True
             page.locator('[data-action="open-sample"]').click()
             page.locator(".modebar").wait_for(timeout=10000); log["allow_errors"] = False
@@ -157,7 +157,7 @@ def test_first_run_sample_message_setup_and_errors(tmp_path: Path):
             assert "Acme Studio" in page.locator(".modebar").inner_text() and "3 messages today" in sub_txt and "queue 1 done" in sub_txt
             _check_and_shot(page, "frame-1")
 
-            # FRAME 2: Send a test message -> focus -> Delivered -> 4 messages today, You -> Builder
+            # Send a test message -> focus -> Delivered -> 4 messages today, You -> Builder
             page.locator('.modebar [data-action="open-test-composer"]').click()
             page.locator("#hp-compose-msg").wait_for(timeout=3000)
             page.wait_for_function("() => document.activeElement && document.activeElement.id === 'hp-compose-msg'", timeout=3000)
@@ -168,7 +168,7 @@ def test_first_run_sample_message_setup_and_errors(tmp_path: Path):
             assert "You → Builder" in _flat(page.locator(".msg.new"))
             _check_and_shot(page, "frame-2")
 
-            # FRAME 4D: server restart rotates nonce -> 403 -> Reload page recovers
+            # Server restart rotates nonce -> 403 -> Reload page recovers
             _stop_server(proc)
             proc = _start_server(home, tmpdir, port, extra_args=("--demo",), extra_path=str(fake_bin))
             log["allow_errors"] = True
@@ -181,14 +181,14 @@ def test_first_run_sample_message_setup_and_errors(tmp_path: Path):
             page.locator('[data-action="reload-page"]').click()
             page.locator(".modebar").wait_for(timeout=5000)
 
-            # Switch to My Setup (AC-2c): sample temp dir removed, returns to own Welcome
+            # Switch to My Setup: sample temp dir removed, returns to own Welcome
             sample_dirs = list(tmpdir.glob("heliopause-sample-*"))
             log["allow_errors"] = True
             page.locator('[data-action="switch-to-own"]').click()
             page.locator('[data-action="start-setup"]').wait_for(timeout=10000); log["allow_errors"] = False
             assert not [d for d in sample_dirs if d.exists()]
 
-            # FRAME 3 (AC-3b): Start Setup Wizard -> Step 5 proof + focused Open Now (1 message) -> Now
+            # Start Setup Wizard -> Step 5 proof + focused Open Now (1 message) -> Now
             page.locator('[data-action="start-setup"]').click()
             for label in ("Find my tools", "Next: pick roles", "Next"):
                 page.get_by_role("button", name=label).wait_for(timeout=5000)
@@ -230,7 +230,7 @@ def test_legacy_banner_and_offline_recovery(tmp_path: Path):
             page = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
             log = _attach_guards(page)
 
-            # FRAME 4A (AC-4): legacy ~/.atlas lands on Now, banner shows, zero writes
+            # Legacy ~/.atlas lands on Now, banner shows, zero writes
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
             page.locator(".hp-legacy-banner").wait_for(timeout=5000)
             assert "#/welcome" not in page.url
@@ -243,7 +243,7 @@ def test_legacy_banner_and_offline_recovery(tmp_path: Path):
             assert page.locator(".hp-legacy-banner").count() == 0
             assert _tree_hash(cfg) == cfg_before and _tree_hash(lab) == lab_before
 
-            # FRAME 4C: stop server -> live poll shows offline alert -> restart + Retry recovers
+            # Stop server -> live poll shows offline alert -> restart + Retry recovers
             log["allow_errors"] = True; _stop_server(proc); proc = None
             down = page.locator('.down[role="alert"]'); down.wait_for(timeout=9000)
             assert "heliopause up" in down.inner_text() and f"127.0.0.1:{port}" in down.inner_text()
