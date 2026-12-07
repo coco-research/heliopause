@@ -275,6 +275,7 @@
     render: function (root, ctx) {
       var stoppedAt = null;
       var last = null;
+      var appDir = "";
       var drawn = "";
       var sheet = false;
       var dirty = false;
@@ -434,6 +435,7 @@
         ctx.api("/api/now").then(function (data) {
           if (dead) return;
           var next = data || {};
+          if (next.app_dir) appDir = String(next.app_dir);
           // A good fetch always ends a stop, even when nothing else changed.
           var wasDown = stoppedAt;
           stoppedAt = null;
@@ -494,7 +496,8 @@
       }
 
       function banner(time) {
-        var up = "heliopause up";
+        var dir = appDir || "~/Heliopause";
+        var up = "cd " + dir + " && python3 -B -m atlas up";
         var host = "127.0.0.1:4300";
         if (typeof location !== "undefined" && location && location.port) host = "127.0.0.1:" + location.port;
         var down = el("div", "down");
@@ -502,8 +505,12 @@
         var lead = el("p");
         lead.textContent = "This page stopped updating. Start it again:";
         var chip = el("code", "cmd");
+        var cd = el("span");
+        cd.textContent = "cd " + dir + " &&";
         var run = el("span");
-        run.textContent = up;
+        run.textContent = "python3 -B -m atlas up";
+        chip.appendChild(cd);
+        chip.appendChild(document.createTextNode(" "));
         chip.appendChild(run);
         var copy = el("button", "btn btn-sm");
         copy.type = "button";

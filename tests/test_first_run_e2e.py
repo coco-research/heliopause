@@ -246,7 +246,7 @@ def test_legacy_banner_and_offline_recovery(tmp_path: Path):
             # Stop server -> live poll shows offline alert -> restart + Retry recovers
             log["allow_errors"] = True; _stop_server(proc); proc = None
             down = page.locator('.down[role="alert"]'); down.wait_for(timeout=9000)
-            assert "heliopause up" in down.inner_text() and f"127.0.0.1:{port}" in down.inner_text()
+            assert "python3 -B -m atlas up" in down.inner_text() and f"127.0.0.1:{port}" in down.inner_text()
             _check_and_shot(page, "frame-4c")
             proc = _start_server(home, tmpdir, port); log["allow_errors"] = False
             down.get_by_role("button", name="Retry").click()
