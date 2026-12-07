@@ -105,7 +105,7 @@ function payload(messages) {
 
 var nowStep = 0;
 var msg1 = { id: "m-111111111111", kind: "job", state: "done", summary: "initial sample item", from: { role: "hq" }, to: { role: "factory" }, ts: "2026-12-07T14:50:00Z" };
-var msgSent = { id: "m-222222222222", kind: "job", state: "done", summary: "Hello from Now. Checking the local queue round trip.", from: { role: "hq" }, to: { role: "factory" }, ts: "2026-12-07T15:00:01Z" };
+var msgSent = { id: "m-222222222222", kind: "job", state: "done", summary: "Hello from Now. This is a test message.", from: { role: "hq" }, to: { role: "factory" }, ts: "2026-12-07T15:00:01Z" };
 var msgLater = { id: "m-333333333333", kind: "job", state: "done", summary: "later live poll update", from: { role: "lab" }, to: { role: "factory" }, ts: "2026-12-07T15:00:05Z" };
 
 var ctx = {

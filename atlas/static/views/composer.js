@@ -1,7 +1,7 @@
 /* Inline test-message composer and expired-key error state. */
 (function () {
   var HP = window.HP || (window.HP = {});
-  var DEFAULT_TEXT = "Hello from Now. Checking the local queue round trip.";
+  var DEFAULT_TEXT = "Hello from Now. This is a test message.";
   var ORDER = ["factory", "lab", "hq"];
   var ROLE_WORD = { hq: "HQ", lab: "Lab", factory: "Factory" };
 
@@ -115,7 +115,7 @@
       p.appendChild(m);
       var sp = el("span");
       sp.appendChild(el("b", "", "Delivered"));
-      sp.appendChild(document.createTextNode(" · went through " + target.first + "'s queue in " + fmtMs(res.ms) + " (measured) · saved as message "));
+      sp.appendChild(document.createTextNode(" · saved as a done message for " + target.first + " in " + fmtMs(res.ms) + " (measured) · message "));
       sp.appendChild(el("span", "mono", res.id || ""));
       if (typeof totalMsgs === "number") {
         sp.appendChild(document.createTextNode(" · Now shows " + totalMsgs + " " + (totalMsgs === 1 ? "message" : "messages") + " today"));
