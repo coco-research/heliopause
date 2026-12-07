@@ -48,7 +48,9 @@ def _untouched(home: Path, outside: Path) -> None:
 
 def test_atlas_up_echo_job_never_overwrites_through_the_queue(box):
     home, lab, outside = box
-    (lab / "queue" / "inbox" / "echo-hello.md").symlink_to(home / ".claude" / "settings.json")
+    inbox = lab / ".heliopause" / "inbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    (inbox / "factory").symlink_to(outside, target_is_directory=True)
     with pytest.raises(labfs.Refused):
         lifecycle.echo_job(lab)
     _untouched(home, outside)
@@ -65,8 +67,9 @@ def test_atlas_up_never_appends_through_a_board_link(box):
 
 def test_atlas_up_never_moves_the_job_into_a_symlinked_folder(box):
     home, lab, outside = box
-    (lab / "queue" / "done").rmdir()
-    (lab / "queue" / "done").symlink_to(outside, target_is_directory=True)
+    done = lab / ".heliopause" / "done"
+    done.mkdir(parents=True, exist_ok=True)
+    (done / "factory").symlink_to(outside, target_is_directory=True)
     with pytest.raises(labfs.Refused):
         lifecycle.echo_job(lab)
     _untouched(home, outside)
