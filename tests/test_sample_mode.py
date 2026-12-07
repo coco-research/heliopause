@@ -114,7 +114,7 @@ def test_demo_serve_defaults_to_acme_without_traceback(tmp_path: Path) -> None:
     assert "Traceback" not in err_log.read_text(encoding="utf-8")
 
 @pytest.mark.parametrize("name", ["caller-demo-dir", "heliopause-sample-caller"])
-def test_demo_serve_caller_root_survives_exit_and_sigterm(tmp_path: Path, name: str) -> None:
+def test_demo_serve_caller_root_survives_sigint(tmp_path: Path, name: str) -> None:
     caller = tmp_path / name; caller.mkdir()
     (caller / "keep.txt").write_text("caller data\n", encoding="utf-8")
     with _spawn_demo(tmp_path, name, "--root", str(caller)) as (proc, port, err_log):
@@ -195,3 +195,63 @@ def test_port_rebind_retry_and_busy_exit(tmp_path: Path, monkeypatch) -> None:
         assert f"127.0.0.1:{busy_port}" in str(exc.value)
     finally:
         busy.close()
+
+
+def test_mode_own_keeps_unmarked_folder_and_removes_marked_sample(tmp_path: Path) -> None:
+    spec = importlib.util.spec_from_file_location("demo_serve", ROOT / "scripts" / "demo_serve.py")
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    home, tmp_dir = tmp_path / "home", tmp_path / "tmp"; home.mkdir(); tmp_dir.mkdir()
+
+    unmarked = tmp_dir / "heliopause-sample-caller"
+    mod.prepare(unmarked)
+    (unmarked / "keep.txt").write_text("caller data\n", encoding="utf-8")
+    logs_unmarked = tmp_path / "logs-unmarked"; logs_unmarked.mkdir()
+    with _spawn_up(home, tmp_dir, logs_unmarked, "--sample-dir", str(unmarked)) as (_proc, port):
+        assert _wait_mode(port, "sample")["mode"] == "sample"
+        assert _req(port, "POST", "/api/mode/own", b"{}", _gate(port)) == (202, {"mode": "own", "restarting": True})
+        assert _wait_mode(port, "own")["mode"] == "own"
+    assert unmarked.is_dir() and (unmarked / "keep.txt").read_text(encoding="utf-8") == "caller data\n"
+
+    marked = tmp_dir / "heliopause-sample-owned"
+    mod.prepare(marked)
+    (marked / ".heliopause-sample").write_text("1\n", encoding="utf-8")
+    logs_marked = tmp_path / "logs-marked"; logs_marked.mkdir()
+    with _spawn_up(home, tmp_dir, logs_marked, "--sample-dir", str(marked)) as (_proc, port):
+        assert _wait_mode(port, "sample")["mode"] == "sample"
+        assert _req(port, "POST", "/api/mode/own", b"{}", _gate(port)) == (202, {"mode": "own", "restarting": True})
+        assert _wait_mode(port, "own")["mode"] == "own"
+    assert not marked.exists()
+
+
+def test_reexec_error_not_masked_by_cleanup_error(tmp_path: Path, monkeypatch) -> None:
+    import atlas.__main__ as main_mod
+    from atlas import labfs
+
+    cleanup_calls: list[Path] = []
+    drop_dir = tmp_path / "heliopause-sample-drop"
+
+    class _FakeServer:
+        server_address = ("127.0.0.1", 0)
+        _pending_exec = (["/nonexistent-binary"], {})
+        _pending_cleanup = drop_dir
+
+        def serve_forever(self) -> None:
+            return None
+
+        def server_close(self) -> None:
+            return None
+
+    def _fail_exec(_argv, _env) -> None:
+        raise OSError("exec failed")
+
+    def _fail_cleanup(path: Path | str) -> None:
+        cleanup_calls.append(Path(path))
+        raise OSError("cleanup failed")
+
+    monkeypatch.setattr(main_mod, "make_server", lambda *a, **kw: _FakeServer())
+    monkeypatch.setattr(main_mod, "_reexec", _fail_exec)
+    monkeypatch.setattr(labfs, "remove_sample_dir", _fail_cleanup)
+
+    with pytest.raises(OSError, match="exec failed"):
+        main_mod.main(["--root", str(tmp_path), "--port", "0", "--no-ring"])
+    assert cleanup_calls == [drop_dir]
