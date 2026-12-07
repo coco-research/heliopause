@@ -201,6 +201,44 @@ def _mode_post(handler, target: str) -> tuple[int, dict]:
     return 202, {"mode": "own", "restarting": True}
 
 
+def _test_message_post(handler) -> tuple[int, dict]:
+    """POST /api/test-message behind _ui_gate (1 KB cap, 1-200 char single-line text)."""
+    from atlas import labfs, roles
+
+    if not LAB or LAB_DIR is None:
+        return 404, {"error": "no lab"}
+    data = _ui_gate(handler.server.ui_nonce, handler.headers, handler.rfile, handler.server.server_address[1], max_bytes=1024)
+    if isinstance(data, tuple):
+        return data
+    if set(data) - {"to", "text"}:
+        return 400, {"error": "unknown field"}
+    to, text = data.get("to"), data.get("text")
+    if not isinstance(to, str) or to not in ("hq", "lab", "factory"):
+        return 400, {"error": "bad role"}
+    try:
+        raw = labfs.read(LAB_DIR, "atlas.json")
+        doc = json.loads(raw.decode("utf-8")) if raw else {}
+    except (OSError, UnicodeError, ValueError):
+        doc = {}
+    nodes = doc.get("nodes") if isinstance(doc, dict) and isinstance(doc.get("nodes"), list) else []
+    has_node = any(isinstance(n, dict) and n.get("role") == to for n in nodes) or (
+        to == "hq" and bool(roles_read(LAB_DIR)["roles"].get("hq"))
+    )
+    if not has_node:
+        return 400, {"error": "role has no nodes"}
+    if not isinstance(text, str) or not (1 <= len(text) <= 200) or "\n" in text or "\r" in text or not text.strip():
+        return 400, {"error": "text must be 1 to 200 characters on one line"}
+    t0 = time.monotonic()
+    try:
+        msg = roles.echo(LAB_DIR, to, text)
+    except ValueError as err:
+        return 400, {"error": str(err)}
+    except OSError:
+        return 500, {"error": "write failed"}
+    ms = max(0, int(round((time.monotonic() - t0) * 1000)))
+    return 201, {"ok": True, "id": msg["id"], "ms": ms, "file": f".heliopause/done/{to}/{msg['id']}.json"}
+
+
 _CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; "
     "font-src 'self'; connect-src 'self'; img-src 'self' data:; "
@@ -226,6 +264,7 @@ _PAGE = {
     "/views/repos.css": (_STATIC / "views" / "repos.css", "text/css; charset=utf-8"),
     "/views/welcome.js": (_STATIC / "views" / "welcome.js", "text/javascript; charset=utf-8"),
     "/views/welcome.css": (_STATIC / "views" / "welcome.css", "text/css; charset=utf-8"),
+    "/views/composer.js": (_STATIC / "views" / "composer.js", "text/javascript; charset=utf-8"),
     "/graph.css": (_STATIC / "graph.css", "text/css; charset=utf-8"),
     "/graph.js": (_STATIC / "graph.js", "text/javascript; charset=utf-8"),
     "/status.js": (_STATIC / "status.js", "text/javascript; charset=utf-8"),
@@ -292,6 +331,8 @@ class Handler(BaseHTTPRequestHandler):
             code, payload = _roles_post(self, path)
         elif path in ("/api/mode/sample", "/api/mode/own"):
             code, payload = _mode_post(self, path.rsplit("/", 1)[1])
+        elif path == "/api/test-message":
+            code, payload = _test_message_post(self)
         elif path in ("/api/approve", "/api/jobs/mark"):
             # Page gate only. A CLI token is not enough, and it is not consulted.
             if not LAB or LAB_DIR is None:

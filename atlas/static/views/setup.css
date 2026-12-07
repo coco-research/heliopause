@@ -77,6 +77,8 @@
 .hp-setup .mark { color: var(--amber); }
 .hp-setup .none { margin: 12px 0 0; color: var(--ink-2); }
 .hp-setup .quiet { margin: 12px 0 0; color: var(--ink-3); }
+.hp-setup .proof { margin: 14px 0 0; display: flex; gap: 8px; align-items: baseline; font-size: 15px; line-height: 22px; }
+.hp-setup .proof .m { font-family: var(--mono); color: var(--green); }
 .hp-setup .bad { margin: 12px 0 0; color: var(--red); }
 .hp-setup a.found-link {
   display: inline-block;

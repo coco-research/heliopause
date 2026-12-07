@@ -97,14 +97,15 @@ def test_up_creates_missing_lab_0700_and_echoes_only_once(tmp_path: Path) -> Non
     assert [p.name for p in home.iterdir()] == ["heliopause-lab"]
     assert (lab / "atlas.json").is_file()
     assert sorted(state1["nodes"]) == ["lead", "owner", "worker"]
-    assert len(list((lab / "queue" / "done").glob("echo-*.md"))) == 1
+    assert len(list((lab / ".heliopause" / "done" / "factory").glob("m-*.json"))) == 1
+    assert list((lab / "queue" / "done").glob("echo-*.md")) == []
     board_after_first = (lab / "board.md").read_text(encoding="utf-8")
     assert board_after_first.count("Echo job delivered") == 1
 
     out2, err2, _state2 = _start_and_probe(home, tmp_dir, "second")
     assert err2 == ""
     assert "Created " not in out2
-    assert len(list((lab / "queue" / "done").glob("echo-*.md"))) == 1
+    assert len(list((lab / ".heliopause" / "done" / "factory").glob("m-*.json"))) == 1
     assert (lab / "board.md").read_text(encoding="utf-8") == board_after_first
 
 
@@ -120,7 +121,7 @@ def test_up_creates_empty_real_folder(tmp_path: Path) -> None:
     assert err == ""
     assert f"Created {lab}. Nothing outside it changed." in out
     assert stat.S_IMODE(lab.stat().st_mode) == 0o700
-    assert len(list((lab / "queue" / "done").glob("echo-*.md"))) == 1
+    assert len(list((lab / ".heliopause" / "done" / "factory").glob("m-*.json"))) == 1
     assert list(home.iterdir()) == []
 
 
@@ -173,6 +174,6 @@ def test_up_existing_legacy_lab_writes_nothing_and_skips_echo(tmp_path: Path) ->
     assert err == ""
     assert "Created " not in out
     assert sorted(state["nodes"]) == ["lead", "owner", "worker"]
-    assert list((legacy_lab / "queue" / "done").glob("echo-*.md")) == []
+    assert list((legacy_lab / ".heliopause" / "done" / "factory").glob("m-*.json")) == []
     assert _snap(home) == before_home
     assert not (home / ".heliopause").exists() and not (home / "heliopause-lab").exists()

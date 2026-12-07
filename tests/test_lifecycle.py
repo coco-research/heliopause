@@ -97,17 +97,17 @@ def test_echo_job_once(tmp_path, monkeypatch):
     lab = tmp_path / "lab"
     init.run(["--yes", "--dir", str(lab)])
     assert echo_job(lab) is True
-    done = list((lab / "queue" / "done").glob("echo-*.md"))
+    done = list((lab / ".heliopause" / "done" / "factory").glob("m-*.json"))
     assert len(done) == 1
-    text = done[0].read_text(encoding="utf-8")
-    assert "id: echo-hello\n" in text and "from: Owner\n" in text and "to: Worker\n" in text
-    assert "type: job\n" in text and "\ncreated: " in text and text.endswith("echo: hello\n")
+    msg = json.loads(done[0].read_text(encoding="utf-8"))
+    assert msg["from"] == {"role": "hq", "tool": "heliopause"} and msg["to"] == {"role": "factory"}
+    assert msg["kind"] == "job" and msg["state"] == "done" and "Checking the round trip" in msg["summary"]
     board = (lab / "board.md").read_text(encoding="utf-8")
     assert board.count(" · Worker · working · Echo job started") == 1
     assert board.count(" · Worker · done · Echo job delivered") == 1
     assert echo_job(lab) is False and (lab / "board.md").read_text(encoding="utf-8") == board
-    assert list((lab / "queue" / "inbox").glob("echo-*.md")) == []
-    assert list((lab / "queue" / "running").glob("echo-*.md")) == []
+    assert list((lab / "queue" / "done").glob("echo-*.md")) == []
+    assert list((lab / ".heliopause" / "inbox" / "factory").glob("m-*.json")) == []
 
 
 def test_uninstall_without_yes_changes_nothing(tmp_path, monkeypatch):

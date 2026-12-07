@@ -28,6 +28,7 @@ _FIELDS = frozenset(_REQUIRED) | {"checks"}
 _ID = re.compile(r"\Am-[0-9a-f]{12}\Z")
 _TS = re.compile(r"\A(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z\Z")
 _SUMMARY_MAX = 200
+ECHO_SUMMARY = "Hello from Heliopause. Checking the round trip."
 
 
 def _is_id(value: object) -> bool:
@@ -341,6 +342,49 @@ def ack(root: Path | str, role: str, id: str) -> None:
         labfs.makedirs(root, f".heliopause/done/{role}")
         labfs.rename(root, _queue("inbox", role, f"{id}.json"), _queue("done", role, f"{id}.json"), replace=True)
         labfs.unlink(root, _queue("inbox", role, f"{id}.inflight"))
+
+
+def has_echo(root: Path | str, to_role: str = "factory", text: str = ECHO_SUMMARY) -> bool:
+    """True when ``to_role`` already holds an echo job with ``text`` in inbox or done (link-safe)."""
+    if to_role not in _ROLES:
+        return False
+    base = Path(root)
+    for area in ("inbox", "done"):
+        rel_dir = f".heliopause/{area}/{to_role}"
+        names = labfs.listdir(base, rel_dir)
+        if not names:
+            continue
+        for name in names:
+            if not name.endswith(".json"):
+                continue
+            try:
+                raw = labfs.read(base, f"{rel_dir}/{name}")
+            except OSError:
+                continue
+            if not raw:
+                continue
+            try:
+                msg = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                continue
+            if (
+                isinstance(msg, dict)
+                and msg.get("kind") == "job"
+                and msg.get("summary") == text
+                and msg.get("from") == {"role": "hq", "tool": "heliopause"}
+                and msg.get("to") == {"role": to_role}
+            ):
+                return True
+    return False
+
+
+def echo(root: Path | str, to_role: str, text: str, now: datetime | None = None) -> dict:
+    """Send, mark done, and ack a real round-trip job message through labfs under the role lock."""
+    msg = new_message("hq", "heliopause", to_role, "job", text, repo=None, now=now)
+    send(root, msg)
+    set_state(root, to_role, msg["id"], "done")
+    ack(root, to_role, msg["id"])
+    return {**msg, "state": "done"}
 
 
 def _load(root: Path | str, role: str, msg_id: str) -> tuple[Path, dict]:
