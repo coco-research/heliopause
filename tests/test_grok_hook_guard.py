@@ -182,40 +182,61 @@ def test_without_grok_output_matches_a_clean_run(lab_env: tuple[Path, Path], ent
     home, lab = lab_env
     payload = json.dumps({"cwd": str(lab)}) + "\n"
     extra: dict[str, str] = {}
-    recorded = stdin_copy = None
+    recorded = None
+    staged_script: Path | None = None
     if entry == "session-start.sh":
         recorded = tmp_path / "shim-log"
-        stdin_copy = tmp_path / "shim-stdin"
         bindir = home / ".atlas" / "bin"
         bindir.mkdir(parents=True)
         shim = bindir / "atlas"
         shim.write_text(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SHIM_LOG\"\ncat >> \"$SHIM_STDIN\"\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SHIM_LOG\"\n",
             encoding="utf-8",
         )
         shim.chmod(0o755)
-        extra = {"SHIM_LOG": str(recorded), "SHIM_STDIN": str(stdin_copy)}
+        hooks_dir = tmp_path / "hooks"
+        hooks_dir.mkdir(mode=0o700)
+        hooks_dir.chmod(0o700)
+        staged_script = hooks_dir / "session-start.sh"
+        staged_script.write_bytes((ROOT / "plugin" / "heliopause" / "hooks" / "session-start.sh").read_bytes())
+        staged_script.chmod(0o700)
+        runtime = hooks_dir / "runtime"
+        runtime.write_text(f"{os.path.abspath(sys.executable)}\n{ROOT}\n", encoding="utf-8")
+        runtime.chmod(0o600)
+        extra = {"SHIM_LOG": str(recorded)}
     env = _env(home, lab, **extra)
     work = tmp_path / "workdir"
     work.mkdir()
     cwd = work if entry == "atlas-hook-start" else None
-    first = _run(entry, env, lab, payload, cwd)
-    second = _run(entry, env, lab, payload, cwd)
+
+    def _run_entry(run_env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        if staged_script is not None:
+            return subprocess.run(
+                ["sh", str(staged_script)],
+                input=payload,
+                capture_output=True,
+                text=True,
+                env=run_env,
+                cwd=str(cwd or lab),
+                timeout=20,
+            )
+        return _run(entry, run_env, lab, payload, cwd)
+
+    first = _run_entry(env)
+    second = _run_entry(env)
     assert first.returncode == 0, first.stderr
     assert second.returncode == 0, second.stderr
     assert second.stdout == first.stdout
     assert second.stderr == first.stderr
     blank = dict(env)
     blank["GROK_HOOK_EVENT"] = ""
-    third = _run(entry, blank, lab, payload, cwd)
+    third = _run_entry(blank)
     assert third.returncode == 0, third.stderr
     assert third.stdout == first.stdout
     assert third.stderr == first.stderr
     if entry == "session-start.sh":
-        assert recorded is not None and stdin_copy is not None
-        assert recorded.read_text(encoding="utf-8").splitlines() == ["hook session-start"] * 3
-        assert stdin_copy.read_text(encoding="utf-8") == payload * 3
-        assert first.stdout == "" and first.stderr == ""
+        assert recorded is not None and not recorded.exists()
+        assert "additionalContext" in first.stdout and first.stderr == ""
     elif entry == "session-start":
         assert "additionalContext" in first.stdout
     elif entry == "atlas-hook-start":
@@ -265,7 +286,8 @@ def test_grok_without_a_known_lab_logs_nothing(lab_env: tuple[Path, Path], entry
 
 def test_sources_name_the_doc_and_not_grok_secrets() -> None:
     shell = GUARDED[0].read_text(encoding="utf-8")
-    assert shell.index("GROK_HOOK_EVENT") < shell.index('shim="$HOME/.atlas/bin/atlas"')
+    assert "shim=" not in shell and ".atlas/bin/atlas" not in shell
+    assert shell.index("GROK_HOOK_EVENT") < shell.index('runtime="$(dirname "$0")/runtime"')
     for path in GUARDED:
         text = path.read_text(encoding="utf-8")
         assert DOC in text

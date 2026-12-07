@@ -218,19 +218,40 @@ def test_session_start_sh_fail_soft(tmp_path: Path) -> None:
     bindir = home / ".atlas" / "bin"
     bindir.mkdir(parents=True)
     log = tmp_path / "shim.log"
-    stdin_path = tmp_path / "shim-stdin"
     shim = bindir / "atlas"
     shim.write_text(
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$ATLAS_SHIM_LOG\"\ncat > \"$ATLAS_SHIM_STDIN\"\nexit 1\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$ATLAS_SHIM_LOG\"\nexit 1\n",
         encoding="utf-8",
     )
     shim.chmod(0o755)
     env["ATLAS_SHIM_LOG"] = str(log)
-    env["ATLAS_SHIM_STDIN"] = str(stdin_path)
     ran = subprocess.run(["sh", str(script)], input='{"cwd":"/tmp"}\n', capture_output=True, text=True, env=env)
     assert ran.returncode == 0 and ran.stdout == ""
-    assert log.read_text(encoding="utf-8").strip() == "hook session-start"
-    assert '"cwd"' in stdin_path.read_text(encoding="utf-8")
+    assert not log.exists(), "session-start.sh must never execute ~/.atlas/bin/atlas"
+
+    # Even with a valid runtime file next to the script, the planted home shim is ignored.
+    lab = _lab(tmp_path, lead="Ada")
+    hooks_dir = tmp_path / "hooks"
+    hooks_dir.mkdir(mode=0o700)
+    hooks_dir.chmod(0o700)
+    copied = hooks_dir / "session-start.sh"
+    shutil.copy2(script, copied)
+    copied.chmod(0o700)
+    runtime = hooks_dir / "runtime"
+    runtime.write_text(f"{os.path.abspath(sys.executable)}\n{ROOT}\n", encoding="utf-8")
+    runtime.chmod(0o600)
+    env["ATLAS_LAB"] = str(lab)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    with_rt = subprocess.run(
+        ["sh", str(copied)],
+        input=json.dumps({"hook_event_name": "SessionStart", "cwd": str(lab)}) + "\n",
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert with_rt.returncode == 0
+    assert not log.exists(), "session-start.sh ran ~/.atlas/bin/atlas instead of the verified runtime"
+    assert "additionalContext" in with_rt.stdout
 
 
 def test_installed_hook_runs_without_shim(tmp_path: Path, monkeypatch) -> None:
