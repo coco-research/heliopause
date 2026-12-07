@@ -1,4 +1,4 @@
-"""AC-5: favicon served as SVG at /favicon.svg and /favicon.ico, linked from app.html and index.html."""
+"""Favicon served as SVG at /favicon.svg and /favicon.ico, linked from app.html and index.html."""
 
 from __future__ import annotations
 
@@ -25,12 +25,10 @@ def test_favicon_routes_return_svg(tmp_path: Path, path: str) -> None:
             body, ctype = resp.read(), resp.getheader("Content-Type")
         finally:
             conn.close()
-        assert resp.status == 200 and ctype == "image/svg+xml"
-        assert b"<svg" in body and b"<circle" in body
+        assert resp.status == 200 and ctype == "image/svg+xml" and b"<svg" in body and b"<circle" in body
     finally:
         server.shutdown(); server.server_close(); thread.join(timeout=2)
 
 
 def test_html_pages_link_favicon() -> None:
-    for name in ("app.html", "index.html"):
-        assert '<link rel="icon" href="/favicon.svg">' in (STATIC / name).read_text(encoding="utf-8")
+    assert all('<link rel="icon" href="/favicon.svg">' in (STATIC / n).read_text(encoding="utf-8") for n in ("app.html", "index.html"))

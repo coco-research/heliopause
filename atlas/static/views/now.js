@@ -264,7 +264,6 @@
     render: function (root, ctx) {
       var stoppedAt = null;
       var last = null;
-      var appDir = "";
       var drawn = "";
       var sheet = false;
       var dirty = false;
@@ -348,7 +347,6 @@
         ctx.api("/api/now").then(function (data) {
           if (dead) return;
           var next = data || {};
-          if (next.app_dir) appDir = String(next.app_dir);
           // A good fetch always ends a stop, even when nothing else changed.
           var wasDown = stoppedAt;
           stoppedAt = null;

@@ -1,4 +1,4 @@
-/* First-run Welcome screen (FIRST RUN 1) and Sample Company failure state (4E). */
+/* First-run Welcome view and Sample Company startup error state. */
 (function () {
   var HP = window.HP || (window.HP = {});
   HP.views = HP.views || {};

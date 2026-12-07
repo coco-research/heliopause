@@ -10,15 +10,15 @@ from atlas import labfs, paths
 _NEED = 200 * 1024 * 1024
 _SAMPLE_CLEANUP_PATHS: list[Path] = []
 _SKIP_SAMPLE_CLEANUP = False
-_ORIG_EXEC: tuple[list[str], dict[str, str]] | None = None
+_ORIG_EXEC: tuple[list[str], str | None] | None = None
 
 
-def set_orig_exec(argv: list[str], env: dict[str, str]) -> None:
+def set_orig_exec(argv: list[str], atlas_lab: str | None) -> None:
     global _ORIG_EXEC
     if _ORIG_EXEC is None:
-        _ORIG_EXEC = (list(argv), dict(env))
+        _ORIG_EXEC = (list(argv), atlas_lab)
 
-def get_orig_exec() -> tuple[list[str], dict[str, str]] | None:
+def get_orig_exec() -> tuple[list[str], str | None] | None:
     return _ORIG_EXEC
 
 def prepare_sample_dir() -> Path:
@@ -32,6 +32,7 @@ def prepare_sample_dir() -> Path:
     sample_dir = labfs.make_sample_dir()
     try:
         mod.prepare(sample_dir)
+        labfs.write(sample_dir, ".heliopause-sample", b"1\n", 0o600)
     except (OSError, SystemExit):
         try:
             labfs.remove_sample_dir(sample_dir)
@@ -163,7 +164,8 @@ def up(argv: list[str] | None = None) -> int:
             ):
                 print(f"atlas up: invalid sample folder: {sample_dir}", file=sys.stderr)
                 raise SystemExit(2)
-        _register_sample_cleanup(sample_dir)
+        if args.demo or (sample_dir / ".heliopause-sample").is_file():
+            _register_sample_cleanup(sample_dir)
         os.environ["ATLAS_LAB"] = str(sample_dir)
         from atlas.__main__ import main
 
