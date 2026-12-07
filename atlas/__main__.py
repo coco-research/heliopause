@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import secrets
 import socketserver
 import sys
+import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+
+_BIND_RETRIES = 15
+_BIND_DELAY = 0.1
+_SAMPLE_ORIGIN = ".sample-origin.json"
 
 
 _imported = False
@@ -92,6 +99,107 @@ def _roles_post(handler, path: str) -> tuple[int, dict]:
     return set_switch(LAB_DIR, data["tool"], data["name"], data["value"])
 
 
+def _reexec(argv: list[str], env: dict[str, str]) -> None:
+    os.execve(argv[0], argv, env)
+
+
+def _with_port(argv: list[str], port: int) -> list[str]:
+    out = list(argv)
+    for idx, tok in enumerate(out):
+        if tok == "--port" and idx + 1 < len(out):
+            out[idx + 1] = str(port) if out[idx + 1] == "0" else out[idx + 1]
+            return out
+        if tok.startswith("--port="):
+            out[idx] = f"--port={port}" if tok == "--port=0" else tok
+            return out
+    return out + (["--port", str(port)] if port != 4300 else [])
+
+
+def _orig_argv_for(args_list: list[str]) -> list[str]:
+    p0 = sys.argv[0] if sys.argv else ""
+    if p0 and not p0.endswith(".py") and os.path.isfile(p0) and os.access(p0, os.X_OK):
+        return [p0, *args_list]
+    return [sys.executable, "-B", "-m", "heliopause", *args_list]
+
+
+def _roles_payload(server) -> dict:
+    from atlas import labfs, paths
+
+    payload = roles_read(LAB_DIR)
+    payload["mode"] = "sample" if getattr(server, "sample_dir", None) is not None else "own"
+    payload["migration"] = paths.is_legacy_layout()
+    try:
+        raw = labfs.read(LAB_DIR, "atlas.json")
+        doc = json.loads(raw.decode("utf-8")) if raw else {}
+    except (OSError, UnicodeError, ValueError):
+        doc = {}
+    if isinstance(doc, dict):
+        if isinstance(doc.get("company"), str) and doc["company"].strip():
+            payload["company"] = doc["company"].strip()
+        if isinstance(doc.get("nodes"), list):
+            payload["nodes"] = [
+                {"id": n["id"], "label": n["label"], "role": n["role"]}
+                for n in doc["nodes"]
+                if isinstance(n, dict) and all(isinstance(n.get(k), str) for k in ("id", "label", "role"))
+            ]
+    return payload
+
+
+def _mode_post(handler, target: str) -> tuple[int, dict]:
+    """POST /api/mode/sample or /api/mode/own behind _ui_gate (B4, B5, D1)."""
+    from atlas import labfs, lifecycle
+
+    data = _ui_gate(handler.server.ui_nonce, handler.headers, handler.rfile, handler.server.server_address[1])
+    if isinstance(data, tuple):
+        return data
+    if data:
+        return 400, {"error": "unknown field"}
+    port, sample_dir = handler.server.server_address[1], getattr(handler.server, "sample_dir", None)
+    clean_env = {k: v for k, v in os.environ.items() if k != "ATLAS_LAB"}
+    if target == "sample":
+        if sample_dir is not None:
+            return 200, {"mode": "sample", "restarting": False}
+        new_dir = None
+        try:
+            new_dir = lifecycle.prepare_sample_dir()
+            orig = lifecycle.get_orig_exec()
+            if orig is not None:
+                blob = json.dumps({"argv": _with_port(orig[0], port), "env": orig[1]}).encode("utf-8")
+                labfs.write(new_dir, _SAMPLE_ORIGIN, blob, 0o600)
+        except (OSError, SystemExit):
+            if new_dir is not None:
+                try:
+                    labfs.remove_sample_dir(new_dir)
+                except OSError:
+                    pass
+            return 507, {"error": "sample_unavailable"}
+        argv = [sys.executable, "-B", "-m", "heliopause", "up", "--sample-dir", str(new_dir), "--port", str(port)]
+        handler.server._pending_exec = (argv, clean_env)
+        return 202, {"mode": "sample", "restarting": True}
+    if sample_dir is None:
+        return 200, {"mode": "own", "restarting": False}
+    target_argv, target_env = [sys.executable, "-B", "-m", "heliopause", "up", "--port", str(port)], clean_env
+    try:
+        raw = labfs.read(sample_dir, _SAMPLE_ORIGIN)
+        saved = json.loads(raw.decode("utf-8")) if raw else None
+    except (OSError, UnicodeError, ValueError):
+        saved = None
+    if (
+        isinstance(saved, dict) and isinstance(saved.get("argv"), list) and saved["argv"]
+        and all(isinstance(x, str) for x in saved["argv"])
+        and isinstance(saved.get("env"), dict)
+        and all(isinstance(k, str) and isinstance(v, str) for k, v in saved["env"].items())
+    ):
+        target_argv, target_env = saved["argv"], saved["env"]
+    lifecycle.skip_sample_cleanup()
+    try:
+        labfs.remove_sample_dir(sample_dir)
+    except OSError:
+        pass
+    handler.server._pending_exec = (target_argv, target_env)
+    return 202, {"mode": "own", "restarting": True}
+
+
 _CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; "
     "font-src 'self'; connect-src 'self'; img-src 'self' data:; "
@@ -102,6 +210,8 @@ _STATIC = Path(__file__).resolve().parent / "static"
 _PAGE = {
     "/": (_STATIC / "app.html", "text/html; charset=utf-8"),
     "/map": (_STATIC / "index.html", "text/html; charset=utf-8"),
+    "/favicon.svg": (_STATIC / "favicon.svg", "image/svg+xml"),
+    "/favicon.ico": (_STATIC / "favicon.svg", "image/svg+xml"),
     "/app.css": (_STATIC / "app.css", "text/css; charset=utf-8"),
     "/app.js": (_STATIC / "app.js", "text/javascript; charset=utf-8"),
     "/views/now.js": (_STATIC / "views" / "now.js", "text/javascript; charset=utf-8"),
@@ -113,6 +223,8 @@ _PAGE = {
     "/views/today.css": (_STATIC / "views" / "today.css", "text/css; charset=utf-8"),
     "/views/repos.js": (_STATIC / "views" / "repos.js", "text/javascript; charset=utf-8"),
     "/views/repos.css": (_STATIC / "views" / "repos.css", "text/css; charset=utf-8"),
+    "/views/welcome.js": (_STATIC / "views" / "welcome.js", "text/javascript; charset=utf-8"),
+    "/views/welcome.css": (_STATIC / "views" / "welcome.css", "text/css; charset=utf-8"),
     "/graph.css": (_STATIC / "graph.css", "text/css; charset=utf-8"),
     "/graph.js": (_STATIC / "graph.js", "text/javascript; charset=utf-8"),
     "/status.js": (_STATIC / "status.js", "text/javascript; charset=utf-8"),
@@ -177,6 +289,8 @@ class Handler(BaseHTTPRequestHandler):
             )
         elif path in ("/api/roles", "/api/roles/switch"):
             code, payload = _roles_post(self, path)
+        elif path in ("/api/mode/sample", "/api/mode/own"):
+            code, payload = _mode_post(self, path.rsplit("/", 1)[1])
         elif path in ("/api/approve", "/api/jobs/mark"):
             # Page gate only. A CLI token is not enough, and it is not consulted.
             if not LAB or LAB_DIR is None:
@@ -205,6 +319,9 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         busy = code == 503 and isinstance(payload, dict) and payload.get("error") == "busy, retry"
         self._send(code, body, "application/json", retry=busy)
+        if code == 202 and getattr(self.server, "_pending_exec", None) is not None:
+            self.wfile.flush()
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
 
     def _host_ok(self) -> bool:
         # WHY: DNS rebinding. A public name can resolve to loopback; only these Host values are this process.
@@ -242,7 +359,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(feedback_summary(self.server.root), ensure_ascii=False).encode("utf-8")
             self._send(200, body, "application/json", head=head)
         elif path == "/api/roles":
-            code, payload = ((200, roles_read(LAB_DIR)) if LAB and LAB_DIR is not None
+            code, payload = ((200, _roles_payload(self.server)) if LAB and LAB_DIR is not None
                              else (404, {"error": "no lab"}))
             self._send(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json", head=head)
         elif path in ("/api/messages", "/api/now"):
@@ -435,6 +552,8 @@ class _Server(ThreadingHTTPServer):
     watcher = None
     poller = None
     demo = False
+    sample_dir = None
+    _pending_exec = None
     ring = None
 
     def server_bind(self):
@@ -460,6 +579,7 @@ def make_server(
     owner_name: str = "Owner",
     demo: bool = False,
     ring: bool = False,
+    sample_dir: Path | None = None,
 ) -> ThreadingHTTPServer:
     _modules()
     root = Path(root)
@@ -469,12 +589,23 @@ def make_server(
         raise TokenSetupError(
             f"atlas: cannot set up the write token in {root / '.atlas'}: {err.strerror}"
         ) from err
-    httpd = _Server(("127.0.0.1", port), Handler)
+    attempts = _BIND_RETRIES if port != 0 else 1
+    httpd = None
+    for attempt in range(attempts):
+        try:
+            httpd = _Server(("127.0.0.1", port), Handler)
+            break
+        except OSError as err:
+            if err.errno != errno.EADDRINUSE or attempt + 1 >= attempts:
+                raise
+            time.sleep(_BIND_DELAY)
+    assert httpd is not None
     httpd.root = root
     httpd.owner_name = owner_name
     httpd.token = token
     httpd.ui_nonce = secrets.token_urlsafe(24)
-    httpd.demo = demo
+    httpd.demo = demo or sample_dir is not None
+    httpd.sample_dir = sample_dir
     if ring:
         from atlas.ring import ring as _ring
 
@@ -485,7 +616,7 @@ def make_server(
         # WHY: GitHub is opt-in via the lab atlas.json. Off and --demo never construct the poller, so they cannot reach gh.
         # A bad repos.json must not stop the dashboard.
         lab_dir = LAB_DIR if LAB and LAB_DIR is not None else root
-        if demo or not enabled(lab_dir):
+        if httpd.demo or not enabled(lab_dir):
             httpd.poller = None
         else:
             try:
@@ -504,6 +635,10 @@ def main(argv: list[str] | None = None, prog: str = "heliopause") -> None:
 
         print(__version__)
         return
+    if "--sample-dir" not in args_list and not (args_list and args_list[0] == "up" and "--demo" in args_list):
+        from atlas import lifecycle
+
+        lifecycle.set_orig_exec(_orig_argv_for(args_list), os.environ)
     if args_list and args_list[0] == "demo-path":
         # Installed tree: demo/generic sits next to the package, not in the caller's cwd.
         print(Path(__file__).resolve().parent.parent / "demo" / "generic")
@@ -576,6 +711,7 @@ def main(argv: list[str] | None = None, prog: str = "heliopause") -> None:
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--no-ring", action="store_true")
     parser.add_argument("--lab", type=Path)
+    parser.add_argument("--sample-dir", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.lab and args.demo:
         print("atlas: --lab and --demo are mutually exclusive", file=sys.stderr)
@@ -587,12 +723,14 @@ def main(argv: list[str] | None = None, prog: str = "heliopause") -> None:
         # Absolute, before make_server imports collect. collect reads ATLAS_LAB at import.
         os.environ["ATLAS_LAB"] = str(args.lab.expanduser().resolve())
     try:
+        extra = {"sample_dir": args.sample_dir.expanduser()} if args.sample_dir is not None else {}
         httpd = make_server(
             args.root.expanduser(),
             args.port,
             owner_name=args.owner_name,
             demo=args.demo,
-            ring=not args.no_ring and not args.demo and sys.platform == "darwin",
+            ring=not args.no_ring and not args.demo and args.sample_dir is None and sys.platform == "darwin",
+            **extra,
         )
     except OSError as err:
         raise SystemExit(f"atlas: can't listen on 127.0.0.1:{args.port} ({err.strerror}). Is Heliopause already running? Try --port.")
@@ -609,6 +747,11 @@ def main(argv: list[str] | None = None, prog: str = "heliopause") -> None:
         httpd.serve_forever()
     except KeyboardInterrupt:
         return
+    finally:
+        httpd.server_close()
+    pending = getattr(httpd, "_pending_exec", None)
+    if pending is not None:
+        _reexec(*pending)
 
 
 # Tests import this module with ATLAS_LAB already final (unset, or set in the environment).

@@ -519,6 +519,29 @@ def _remove_tree_fd(dfd: int, name: str, shown: str) -> None:
 
 
 _MIGRATE_STAGING_RE = re.compile(r"\.(?:heliopause|heliopause-lab)\.migrating-\d+-[0-9a-f]{8}")
+_SAMPLE_DIR_PREFIX = "heliopause-sample-"
+
+
+def make_sample_dir() -> Path:
+    """Create a private 0700 throwaway folder under TMPDIR for Sample Company mode."""
+    chosen = os.environ.get("TMPDIR") or None
+    return Path(tempfile.mkdtemp(prefix=_SAMPLE_DIR_PREFIX, dir=chosen))
+
+
+def remove_sample_dir(path: Path | str) -> None:
+    """Remove a heliopause-sample-* temp folder without following symlinks. Absent folder is a no-op."""
+    target = Path(path)
+    if not target.name.startswith(_SAMPLE_DIR_PREFIX):
+        raise Refused(str(target), "not a sample company temp folder")
+    parent = target.parent
+    try:
+        dfd = _open_dirs(real_root(parent), (), False, str(target))
+    except FileNotFoundError:
+        return
+    try:
+        _remove_tree_fd(dfd, target.name, str(target))
+    finally:
+        os.close(dfd)
 
 
 def remove_tree(root: Path, rel: str | Path) -> None:

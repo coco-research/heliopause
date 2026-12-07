@@ -1,0 +1,1 @@
+{"from": {"role": "lab", "tool": "claude-code"}, "id": "m-ac0000000003", "kind": "plan", "reply_to": null, "repo": "acme-web", "state": "sent", "summary": "Release plan for 1.4 needs your yes", "to": {"role": "hq"}, "ts": "{{utc today 11:58}}"}

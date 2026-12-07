@@ -1,0 +1,1 @@
+{"from": {"role": "lab", "tool": "claude-code"}, "id": "m-ac0000000002", "kind": "report", "reply_to": null, "repo": "acme-api", "state": "picked_up", "summary": "Checking PR #14 now", "to": {"role": "hq"}, "ts": "{{utc today 11:51}}"}

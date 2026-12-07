@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "owner": "Ada",
+  "tz": "America/New_York",
+  "company": "Acme Studio",
+  "nodes": [
+    {"id": "ada", "label": "Ada · Lead", "role": "hq", "state": "idle", "note": "Final yes on every ask."},
+    {"id": "architect", "label": "Architect", "role": "lab", "tool": "claude-code", "state": "maybe_waiting", "note": "Release plan for 1.4, waiting on Ada"},
+    {"id": "gatekeeper", "label": "Gatekeeper", "role": "lab", "tool": "claude-code", "state": "working", "repo": "acme-api", "note": "Checking PR #14"},
+    {"id": "builder", "label": "Builder", "role": "factory", "tool": "cursor", "state": "idle", "note": "Retry fix is in PR #14, tests pass"}
+  ],
+  "roles": {
+    "hq": "you",
+    "lab": "claude-code",
+    "factory": ["cursor"]
+  },
+  "repos": {
+    "acme-web": "architect",
+    "acme-api": "gatekeeper"
+  }
+}

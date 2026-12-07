@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import argparse, copy, errno, http.client, json, os, shutil, socket, stat, sys
+import argparse, atexit, copy, errno, http.client, importlib.util, json, os, shutil, signal, socket, stat, sys
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -8,6 +8,62 @@ from zoneinfo import ZoneInfo
 from atlas import labfs, paths
 
 _NEED = 200 * 1024 * 1024
+_SAMPLE_CLEANUP_PATHS: list[Path] = []
+_SKIP_SAMPLE_CLEANUP = False
+_ORIG_EXEC: tuple[list[str], dict[str, str]] | None = None
+
+
+def set_orig_exec(argv: list[str], env: dict[str, str]) -> None:
+    global _ORIG_EXEC
+    if _ORIG_EXEC is None:
+        _ORIG_EXEC = (list(argv), dict(env))
+
+def get_orig_exec() -> tuple[list[str], dict[str, str]] | None:
+    return _ORIG_EXEC
+
+def prepare_sample_dir() -> Path:
+    """Create a throwaway heliopause-sample-* folder and fill it with demo/acme."""
+    path = Path(__file__).resolve().parent.parent / "scripts" / "demo_serve.py"
+    spec = importlib.util.spec_from_file_location("atlas_demo_serve", path)
+    if spec is None or spec.loader is None:
+        raise OSError(errno.ENOENT, "demo_serve.py not found", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sample_dir = labfs.make_sample_dir()
+    try:
+        mod.prepare(sample_dir)
+    except (OSError, SystemExit):
+        try:
+            labfs.remove_sample_dir(sample_dir)
+        except OSError:
+            pass
+        raise
+    return sample_dir
+
+def skip_sample_cleanup() -> None:
+    global _SKIP_SAMPLE_CLEANUP
+    _SKIP_SAMPLE_CLEANUP = True
+
+def _cleanup_samples() -> None:
+    if _SKIP_SAMPLE_CLEANUP:
+        return
+    for folder in list(_SAMPLE_CLEANUP_PATHS):
+        try:
+            labfs.remove_sample_dir(folder)
+        except OSError:
+            pass
+    _SAMPLE_CLEANUP_PATHS.clear()
+
+def _register_sample_cleanup(sample_dir: Path) -> None:
+    if not _SAMPLE_CLEANUP_PATHS:
+        atexit.register(_cleanup_samples)
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                signal.signal(sig, lambda s, _f: (_cleanup_samples(), sys.exit(128 + s)))
+            except (OSError, ValueError):
+                pass
+    if sample_dir not in _SAMPLE_CLEANUP_PATHS:
+        _SAMPLE_CLEANUP_PATHS.append(sample_dir)
 
 def _lab_dir(raw: str | None, prog: str = "atlas") -> Path:
     path = paths.lab_dir(raw)
@@ -72,18 +128,47 @@ def echo_job(lab: Path) -> bool:
     _board(lab, f"{stamp} · Worker · done · Echo job delivered")
     return True
 
-def _parser(prog: str, port: bool = False, removing: bool = False) -> argparse.ArgumentParser:
+def _parser(prog: str, port: bool = False, removing: bool = False, demo: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=prog)
     parser.add_argument("--lab", default=None, help="lab folder (default: ~/heliopause-lab, or an existing ~/atlas-lab)")
     if port:
         parser.add_argument("--port", type=int, default=4300)
+    if demo:
+        parser.add_argument("--demo", action="store_true", help="open the Acme Studio sample company in a throwaway folder")
+        parser.add_argument("--sample-dir", default=None, help=argparse.SUPPRESS)
     if removing:
         parser.add_argument("--yes", action="store_true")
         parser.add_argument("--delete-decisions", action="store_true")
     return parser
 
 def up(argv: list[str] | None = None) -> int:
-    args = _parser("atlas up", port=True).parse_args(argv)
+    args = _parser("atlas up", port=True, demo=True).parse_args(argv)
+    if args.demo and (args.lab or args.sample_dir):
+        print("atlas up: --demo cannot be combined with --lab or --sample-dir", file=sys.stderr)
+        raise SystemExit(2)
+    if args.demo or args.sample_dir:
+        if args.demo:
+            try:
+                sample_dir = prepare_sample_dir()
+            except (OSError, SystemExit) as err:
+                print(f"atlas up: could not prepare sample company: {err}", file=sys.stderr)
+                raise SystemExit(1) from None
+        else:
+            sample_dir = Path(args.sample_dir).expanduser()
+            if (
+                sample_dir.is_symlink()
+                or not sample_dir.is_dir()
+                or not sample_dir.name.startswith("heliopause-sample-")
+                or not (sample_dir / "atlas.json").is_file()
+            ):
+                print(f"atlas up: invalid sample folder: {sample_dir}", file=sys.stderr)
+                raise SystemExit(2)
+        _register_sample_cleanup(sample_dir)
+        os.environ["ATLAS_LAB"] = str(sample_dir)
+        from atlas.__main__ import main
+
+        main(["--lab", str(sample_dir), "--root", str(sample_dir), "--port", str(args.port), "--sample-dir", str(sample_dir)])
+        return 0
     lab = _lab_dir(args.lab, "atlas up")
     created = False
     if not (lab / "atlas.json").is_file():
