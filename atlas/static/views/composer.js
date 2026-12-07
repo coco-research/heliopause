@@ -109,7 +109,7 @@
       p.appendChild(m);
       var sp = el("span");
       sp.appendChild(el("b", "", "Delivered"));
-      sp.appendChild(document.createTextNode(" · " + target.first + " answered in " + fmtMs(res.ms) + " (measured) · saved as message "));
+      sp.appendChild(document.createTextNode(" · went through " + target.first + "'s queue in " + fmtMs(res.ms) + " (measured) · saved as message "));
       sp.appendChild(el("span", "mono", res.id || ""));
       if (typeof totalMsgs === "number") {
         sp.appendChild(document.createTextNode(" · Now shows " + totalMsgs + " " + (totalMsgs === 1 ? "message" : "messages") + " today"));

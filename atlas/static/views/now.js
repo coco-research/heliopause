@@ -445,7 +445,7 @@
             return;
           }
           last = next;
-          if (sheet || composerOpen) {
+          if (sheet || (composerOpen && !lastDelivered)) {
             dirty = true;
             setLive(null);
             return;
@@ -455,7 +455,7 @@
           if (dead) return;
           if (!stoppedAt) stoppedAt = localHM();
           if (viewKey(last, stoppedAt) === drawn) return;
-          if (sheet || composerOpen) {
+          if (sheet || (composerOpen && !lastDelivered)) {
             dirty = true;
             setLive(stoppedAt);
             return;
