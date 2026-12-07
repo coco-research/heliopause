@@ -1,6 +1,7 @@
 #!/bin/sh
 # Sourced by connectors/<tool>/report.sh, which sets TOOL. Prints nothing. Exits 0.
 # Runtime is ../runtime next to the tool folders: python, Heliopause root, lab. All three required.
+umask 077
 {
   runtime="$(dirname "$0")/../runtime"
   runtime_dir="$(dirname "$runtime")"

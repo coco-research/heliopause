@@ -405,7 +405,8 @@ def _build() -> Path | None:
             data = item.read_bytes()
             if rel == ".claude-plugin/plugin.json":
                 data, meta = _stamp(data)
-            labfs.home_write(f"{_MARKET}/{_PLUGIN_NAME}/{rel}", data, stat.S_IMODE(item.stat().st_mode) & 0o755, lab=lab)
+            mode = 0o700 if (stat.S_IMODE(item.stat().st_mode) & 0o100) else 0o600
+            labfs.home_write(f"{_MARKET}/{_PLUGIN_NAME}/{rel}", data, mode, lab=lab)
         _write_runtime(lab)
         market = {
             "name": _MARKET_NAME,

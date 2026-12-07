@@ -242,7 +242,7 @@ class _Batch:
             self._leftovers.extend(getattr(err, "atlas_leftovers", []))
             raise
 
-    def make_dir(self, root: Path, rel: str, mode: int = 0o755) -> None:
+    def make_dir(self, root: Path, rel: str, mode: int = 0o700) -> None:
         for made in labfs.makedirs(root, rel, mode):
             self._made.append((root, made))
 
@@ -397,7 +397,7 @@ def run(argv: list[str] | None = None, *, home: Path | None = None) -> int:
     try:
         # The snippet names <lab>/bin/atlas, so it is created for a lab made before it existed.
         if labfs.lstat(lab_dir, "bin/atlas") is None:
-            lab_files.append(("bin/atlas", _wrapper_text(lab_dir), 0o755))
+            lab_files.append(("bin/atlas", _wrapper_text(lab_dir), 0o700))
         lab_writes = [item for item in lab_files if _differs(lab_dir, item[0], item[1])]
         home_writes = [item for item in home_files if _differs(start_root, item[0], item[1], item[2])]
     except OSError as err:
@@ -496,9 +496,9 @@ def run(argv: list[str] | None = None, *, home: Path | None = None) -> int:
             if any(rel == "bin/atlas" for rel, _, _ in lab_writes):
                 batch.make_dir(lab_dir, "bin")
             for rel, text, mode in lab_writes:
-                batch.write(lab_dir, rel, text, 0o644 if mode is None else mode)
+                batch.write(lab_dir, rel, text, 0o600 if mode is None else mode)
             if snippet:
-                batch.write(lab_dir, "claude-hooks.json", snippet_text, 0o644)
+                batch.write(lab_dir, "claude-hooks.json", snippet_text, 0o600)
             if settings:
                 batch.make_dir(lab_dir, "backups")
                 if settings_existed:
@@ -509,7 +509,7 @@ def run(argv: list[str] | None = None, *, home: Path | None = None) -> int:
                 # A new settings file is private (0600); an existing one keeps its mode.
                 batch.write(s_root, s_rel, new_str, None if settings_existed else 0o600)
                 if not settings_existed:
-                    batch.write(lab_dir, "backups/created-settings", "created settings\n", 0o644)
+                    batch.write(lab_dir, "backups/created-settings", "created settings\n", 0o600)
         except BaseException as err:
             failed = batch.rollback()
             if failed:
