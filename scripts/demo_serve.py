@@ -110,22 +110,81 @@ def _when(spec: str, now: datetime) -> datetime:
     return stamp
 
 
-def fill(text: str, now: datetime | None = None, zone: bool = True) -> str:
+def _parse_token(body: str) -> tuple[str, str]:
+    body = body.strip()
+    head, _, rest = body.partition(" ")
+    if head in _KINDS:
+        if not rest.strip():
+            raise ValueError(f"bad template token: {body}")
+        return head, rest.strip()
+    if body:
+        return "stamp", body
+    raise ValueError("bad template token")
+
+
+def _is_today_clock(spec: str) -> bool:
+    match = _WHEN.match(spec.strip())
+    return (
+        match is not None
+        and match.group(1) == "today"
+        and match.group(2) is None
+        and match.group(3) is not None
+    )
+
+
+def _today_clock_map(texts: list[str], moment: datetime) -> dict[datetime, datetime]:
+    """Shift or scale `today HH:MM` tokens into [midnight, ceiling] on `moment`'s NY day.
+
+    Keeps every rendered sample clock time <= `moment` (with 60 s headroom when at least
+    60 s past midnight), preserves relative order across the whole tree, and keeps every
+    `today` item on the same NY calendar day so "today" counts stay consistent.
+    """
+    stamps: set[datetime] = set()
+    for text in texts:
+        for match in _TOKEN.finditer(text):
+            _, spec = _parse_token(match.group(1))
+            if _is_today_clock(spec):
+                stamps.add(_when(spec, moment))
+    if not stamps:
+        return {}
+    midnight = moment.replace(hour=0, minute=0, second=0, microsecond=0)
+    moment_s = int(moment.timestamp())
+    midnight_s = int(midnight.timestamp())
+    ceiling_s = moment_s - 60 if moment_s - midnight_s >= 60 else moment_s
+    latest_s = max(int(s.timestamp()) for s in stamps)
+    if latest_s <= ceiling_s:
+        return {}
+    earliest_s = min(int(s.timestamp()) for s in stamps)
+    span = latest_s - earliest_s
+    avail = max(0, ceiling_s - midnight_s)
+    mapping: dict[datetime, datetime] = {}
+    for stamp in stamps:
+        stamp_s = int(stamp.timestamp())
+        if span == 0:
+            mapped_s = ceiling_s
+        elif avail >= span:
+            mapped_s = stamp_s - (latest_s - ceiling_s)
+        else:
+            mapped_s = midnight_s + round(((stamp_s - earliest_s) * avail) / span)
+        mapping[stamp] = datetime.fromtimestamp(mapped_s, tz=timezone.utc).astimezone(NY)
+    return mapping
+
+
+def fill(
+    text: str,
+    now: datetime | None = None,
+    zone: bool = True,
+    _clock_map: dict[datetime, datetime] | None = None,
+) -> str:
     """Replace every ``{{...}}`` token. Unknown tokens raise ValueError."""
     moment = _clock(now)
+    clock_map = _today_clock_map([text], moment) if _clock_map is None else _clock_map
 
     def repl(match: re.Match) -> str:
-        body = match.group(1).strip()
-        head, _, rest = body.partition(" ")
-        if head in _KINDS:
-            if not rest.strip():
-                raise ValueError(f"bad template token: {body}")
-            kind, spec = head, rest.strip()
-        elif body:
-            kind, spec = "stamp", body
-        else:
-            raise ValueError("bad template token")
+        kind, spec = _parse_token(match.group(1))
         stamp = _when(spec, moment)
+        if _is_today_clock(spec):
+            stamp = clock_map.get(stamp, stamp)
         if kind == "epoch":
             return str(int(stamp.timestamp()))
         if kind == "iso":
@@ -147,13 +206,16 @@ def fill_tree(root: Path, now: datetime | None = None, zone: bool = True) -> Non
     """Fill tokens in files under root. A symlink that leaves root is refused."""
     root = root.resolve()
     moment = _clock(now)
+    entries: list[tuple[Path, str]] = []
     for path in root.rglob("*"):
         if not path.is_file() or path.is_symlink():
             continue
         if not path.resolve().is_relative_to(root):
             raise SystemExit("refusing write outside --root")
-        text = path.read_text(encoding="utf-8")
-        filled = fill(text, moment, zone=zone)
+        entries.append((path, path.read_text(encoding="utf-8")))
+    clock_map = _today_clock_map([text for _, text in entries], moment)
+    for path, text in entries:
+        filled = fill(text, moment, zone=zone, _clock_map=clock_map)
         if filled != text:
             path.write_text(filled, encoding="utf-8")
 
