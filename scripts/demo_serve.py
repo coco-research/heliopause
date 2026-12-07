@@ -2,18 +2,18 @@
 
     python3 scripts/demo_serve.py --port 4390
 
-Copies demo/home into --root (a new temp directory when omitted), fills every
-template token in America/New_York, then runs ``python -m atlas --demo``
+Copies demo/acme into --root (a new temp directory when omitted), fills every
+template token in America/New_York or UTC, then runs Heliopause against --root
 and appends one fictional board line every 1/rate seconds. Ctrl+C stops both.
 
 Tokens, filled relative to ``now``:
 
-    {{now-5m}}  {{now-2h}}  {{now+3d}}  {{now-30s}}   wall clock, YYYY-MM-DD HH:MM ET
+    {{now-5m}}  {{now-2h}}  {{now+3d}}  {{now-30s}}   wall clock, YYYY-MM-DD HH:MM NY
     {{today 09:10}}  {{today+2d 09:10}}              that NY clock (today is midnight)
     {{date today+14d}}                              YYYY-MM-DD
     {{mmdd today+2d}}                               MM-DD
     {{epoch now-20m}}                               unix seconds, unquoted in JSON
-    {{iso now-40m}}  {{iso today+6d 00:00}}          YYYY-MM-DDTHH:MM:SS±HH:MM
+    {{iso now-40m}}  {{utc today 11:42}}            ISO-8601 offset or UTC (Z)
 
 ``now`` is the instant. ``today`` is that instant's NY midnight. The offset
 (s, m, h, d) is applied first, then the optional HH:MM replaces the clock.
@@ -31,17 +31,17 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "demo" / "home"
+SRC = ROOT / "demo" / "acme"
 GENERIC_SRC = ROOT / "demo" / "generic"
 NY = ZoneInfo("America/New_York")
 SEP = " \u00b7 "
 _TOKEN = re.compile(r"\{\{([^{}]+)\}\}")
-_KINDS = {"epoch", "iso", "date", "mmdd", "time"}
+_KINDS = {"epoch", "iso", "utc", "date", "mmdd", "time"}
 _WHEN = re.compile(r"^(now|today)([+-]\d+[smhd])?(?: (\d{2}):(\d{2}))?$")
 _UNITS = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
 
@@ -70,57 +70,20 @@ GENERIC_HEADLINES = (
     "Hands Dept: Ops a clearer deployment hint",
 )
 
-# WHY: Design Dept's needs-vp line is the only problem. A newer line from that part would clear it.
 POSTERS = (
-    "Nimbus Brain Agent",
-    "Engineering Dept",
-    "CoCo Courier Brain",
-    "Coco Mind Brain",
-    "Harbor Brain",
-    "Connect + M0",
-    "Coco Voice Brain",
-    "Budget Office",
-    "Repo Office",
-    "Lab Ops",
-    "Atlas Brain Agent",
-    "Keyring Brain Agent",
-    "Research & Innovation",
-    "VP",
+    "Ada · Lead",
+    "Architect",
+    "Gatekeeper",
+    "Builder",
 )
 STATES = ("working", "done")
 HEADLINES = (
-    "Asks Atlas to refresh the search",
-    "Sends Design a calmer empty state",
-    "Hands Engineering the green build",
-    "Tells Research the question is small",
-    "Asks Queue Factory to warm the index",
-    "Sends Grok Build a short sketch",
-    "Tells Harbor the groups feel right",
-    "Asks Coco Voice for a softer intro",
-    "Hands Keyring a clearer lock hint",
-    "Tells Lab Ops the queue is light",
-    "Asks Repo Office to watch the gate",
-    "Sends Budget Office the quiet numbers",
-    "Tells Nimbus the filters stuck",
-    "Asks CoCo Courier for a shorter digest",
-    "Hands Coco Mind the next pack note",
-    "Sends Connect + M0 a sync ping",
-    "Tells Atlas the map looks calm",
-    "Asks Design about the onboarding tone",
-    "Hands Queue Factory and Grok Build the next pass",
-    "Sends Engineering and Design the sketch",
-    "Tells Keyring and Repo Office it is quiet",
-    "Asks Lab Ops and Budget Office to glance",
-    "Shares the voice clip with Coco Voice",
-    "Passes the layout notes to Harbor",
-    "Flags Research about the open question",
-    "Tells Nimbus and Atlas the view held",
-    "Asks Connect + M0 to keep the sync",
-    "Sends CoCo Courier the morning line",
-    "Hands Coco Mind a smaller decision",
-    "Tells Queue Factory the job is still running",
+    "Release plan for 1.4 needs review",
+    "Checking PR #14 on acme-api",
+    "Retry fix tests pass on acme-api",
+    "Refreshing the acme-web release checklist",
 )
-DETAILS = ("for review", "on the board", "this hour", "for the beta")
+DETAILS = ("acme-web", "acme-api")
 
 
 def _clock(now: datetime | None) -> datetime:
@@ -167,6 +130,8 @@ def fill(text: str, now: datetime | None = None, zone: bool = True) -> str:
             return str(int(stamp.timestamp()))
         if kind == "iso":
             return stamp.isoformat(timespec="seconds")
+        if kind == "utc":
+            return stamp.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         if kind == "date":
             return stamp.strftime("%Y-%m-%d")
         if kind == "mmdd":
@@ -216,7 +181,7 @@ def prepare(root: Path, now: datetime | None = None, generic: bool = False) -> P
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(src, dest, dirs_exist_ok=True)
     dest = _guard(dest)
-    fill_tree(dest, now, zone=not generic)
+    fill_tree(dest, now, zone=False)
     return dest
 
 
@@ -246,10 +211,7 @@ def _line(index: int, now: datetime, generic: bool = False) -> str:
         # A line never addresses its own sender.
         headline = headlines[(index + 1) % len(headlines)]
     detail = DETAILS[index % len(DETAILS)]
-    if generic:
-        stamp = now.astimezone(NY).strftime("%Y-%m-%d %H:%M")
-    else:
-        stamp = now.astimezone(NY).strftime("%Y-%m-%d %H:%M ET")
+    stamp = now.astimezone(NY).strftime("%Y-%m-%d %H:%M")
     return SEP.join((stamp, poster, state, headline, detail))
 
 
@@ -264,15 +226,14 @@ def _stop(proc: subprocess.Popen) -> None:
         proc.wait()
 
 
-def serve(root: Path, port: int, rate: float, generic: bool = False) -> int:
-    """Run atlas and append board lines until Ctrl+C or the child exits."""
+def serve(root: Path, port: int, rate: float, generic: bool = False, caller_root: bool = False) -> int:
+    """Run Heliopause and append board lines until Ctrl+C or the child exits."""
     print(f"demo root: {root}", flush=True)
-    if generic:
-        cmd = [sys.executable, "-m", "atlas", "--lab", str(root), "--port", str(port)]
-        board = root / "board.md"
+    if generic or caller_root:
+        cmd = [sys.executable, "-B", "-m", "atlas", "--lab", str(root), "--root", str(root), "--port", str(port)]
     else:
-        cmd = [sys.executable, "-m", "atlas", "--port", str(port), "--root", str(root), "--demo"]
-        board = root / ".heliopause" / "inbox" / "lab" / "board.md"
+        cmd = [sys.executable, "-B", "-m", "heliopause", "up", "--sample-dir", str(root), "--port", str(port)]
+    board = root / "board.md"
     proc = subprocess.Popen(cmd, cwd=ROOT)
     posters = GENERIC_POSTERS if generic else POSTERS
     index = 0
@@ -301,9 +262,13 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.rate <= 0:
         raise SystemExit("rate must be > 0")
-    dest = args.root if args.root is not None else Path(tempfile.mkdtemp(prefix="atlas-demo-"))
+    prefix = "atlas-demo-" if args.generic else "heliopause-sample-"
+    caller_root = args.root is not None
+    dest = args.root if caller_root else Path(tempfile.mkdtemp(prefix=prefix))
     dest = prepare(dest, generic=args.generic)
-    code = serve(dest, args.port, args.rate, generic=args.generic)
+    if not caller_root and not args.generic:
+        (dest / ".heliopause-sample").write_text("1\n", encoding="utf-8")
+    code = serve(dest, args.port, args.rate, generic=args.generic, caller_root=caller_root)
     if code:
         raise SystemExit(code)
 

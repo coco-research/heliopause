@@ -388,7 +388,38 @@ def _seat_name(role: object, tool: object, factory: list[str]) -> str | None:
     return "Builder"
 
 
+def _sample_seats(doc: dict, msgs: list[dict], cards: dict[str, list[dict]], clock: datetime) -> dict | None:
+    """When a sample company defines named nodes, expose all of them in the exact seat shape."""
+    company = doc.get("company")
+    nodes = doc.get("nodes")
+    if not isinstance(company, str) or not company.strip() or not isinstance(nodes, list) or not nodes:
+        return None
+    waiting = {role: _open_count(msgs, role) for role in _ROLES}
+    out: dict[str, list[dict]] = {"hq": [], "lab": [], "factory": []}
+    for item in nodes:
+        if not isinstance(item, dict):
+            continue
+        role, label = item.get("role"), item.get("label")
+        if role not in out or not isinstance(label, str) or not label.strip():
+            continue
+        tool = item.get("tool")
+        tool = tool if isinstance(tool, str) and tool in TOOLS else None
+        state = item.get("state")
+        if state not in ("idle", "working", "maybe_waiting", "needs_you"):
+            card = _newest(cards[tool]) if tool and tool in cards else None
+            state = _seat_state(tool, card, clock) if tool else "idle"
+        repo = item.get("repo") if isinstance(item.get("repo"), str) and item.get("repo") else None
+        since = None
+        if tool and tool in cards and state == "working":
+            since = _newest(cards[tool])["ts"]
+        out[role].append(_member(label.strip(), tool, state, since, repo, waiting[role]))
+    return out
+
+
 def _seats(lab: Path, msgs: list[dict], cards: dict[str, list[dict]], clock: datetime, needs: bool) -> dict:
+    sample = _sample_seats(_doc(lab), msgs, cards, clock)
+    if sample is not None:
+        return sample
     roles_now = roles_config.read(lab)["roles"]
     factory_tools = roles_now.get("factory") or []
     waiting = {role: _open_count(msgs, role) for role in _ROLES}

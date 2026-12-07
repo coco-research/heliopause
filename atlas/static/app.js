@@ -1,6 +1,6 @@
 /* Page shell. Views register on window.HP.views from /views/<name>.js. */
 (function () {
-  var VIEWS = ["now", "messages", "today", "repos", "setup"];
+  var VIEWS = ["now", "messages", "today", "repos", "setup", "welcome"];
   var OFF_MACHINE = "Heliopause sends nothing off this machine.";
   var GITHUB_ON = "Heliopause sends only PR and CI lookups to GitHub.";
   var THEME_KEY = "atlas.theme";
@@ -140,7 +140,11 @@
         init.body = JSON.stringify(opts.body === undefined ? {} : opts.body);
       }
       return fetch(path, init).then(function (res) {
-        if (!res.ok) throw new Error("HTTP " + res.status);
+        if (!res.ok) {
+          var err = new Error("HTTP " + res.status);
+          err.status = res.status;
+          throw err;
+        }
         return res.json();
       });
     }
@@ -184,6 +188,7 @@
       root._hpStop();
       root._hpStop = null;
     }
+    root.className = "";
     while (root.firstChild) root.removeChild(root.firstChild);
     var view = HP.views[name];
     if (!view || typeof view.render !== "function") {
@@ -232,13 +237,97 @@
     return hash === "" || hash === "#" || hash === "#/" || hash === "#/now";
   }
 
+  function mk(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function skel(w, h) {
+    var s = mk("span", "skel");
+    if (w) s.style.width = w;
+    if (h) s.style.height = h;
+    return s;
+  }
+  function skelSec(title, cls, items) {
+    var sec = mk("section", "sec");
+    var hd = mk("div", "sec-h");
+    hd.appendChild(mk("h2", "", title));
+    sec.appendChild(hd);
+    var box = mk("div", cls);
+    for (var i = 0; i < items.length; i++) box.appendChild(items[i]);
+    sec.appendChild(box);
+    return sec;
+  }
+
+  HP.renderLoading = function (root) {
+    if (!root) return;
+    if (typeof root._hpStop === "function") { root._hpStop(); root._hpStop = null; }
+    root.className = "";
+    while (root.firstChild) root.removeChild(root.firstChild);
+    var wrap = mk("div", "hp-loading");
+    wrap.setAttribute("aria-busy", "true");
+    var ph = mk("div", "ph");
+    var left = mk("div");
+    left.appendChild(mk("div", "eyebrow", "Now"));
+    left.appendChild(mk("h1", "", "Loading…"));
+    left.appendChild(mk("div", "sub", "Loading local company state from " + listenAddr() + "…"));
+    ph.appendChild(left);
+    ph.appendChild(mk("span", "live off", "Connecting"));
+    wrap.appendChild(ph);
+    var body = mk("div");
+    body.setAttribute("aria-hidden", "true");
+    body.appendChild(skelSec("Waiting on you", "skel-stack", [skel("46%"), skel("30%")]));
+    var cols = [];
+    for (var i = 0; i < 3; i++) {
+      var col = mk("div", "skel-col");
+      col.appendChild(skel("40%"));
+      col.appendChild(skel("100%", "72px"));
+      cols.push(col);
+    }
+    body.appendChild(skelSec("Your company", "skel-cols", cols));
+    body.appendChild(skelSec("Moving now", "skel-rows", [skel("90%"), skel("84%"), skel("88%")]));
+    wrap.appendChild(body);
+    root.appendChild(wrap);
+  };
+
+  HP.switchMode = function (target, onFail) {
+    api("/api/mode/" + (target === "sample" ? "sample" : "own"), { method: "POST", body: {} }).then(function (res) {
+      if (res && res.mode === target && !res.restarting) {
+        location.hash = "#/now";
+        location.reload();
+        return;
+      }
+      HP.renderLoading(document.getElementById("hp-view"));
+      var started = Date.now();
+      function retry() {
+        if (Date.now() - started >= 10000) { if (typeof onFail === "function") onFail(new Error("timeout")); return; }
+        setTimeout(poll, 300);
+      }
+      function poll() {
+        fetch("/api/roles", { credentials: "same-origin", cache: "no-store" })
+          .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+          .then(function (data) {
+            if (data && data.mode === target) { location.hash = target === "sample" ? "#/now" : ""; location.reload(); return; }
+            retry();
+          }, retry);
+      }
+      setTimeout(poll, 300);
+    }, function (err) { if (typeof onFail === "function") onFail(err); });
+  };
+
   // First paint only. A later click on Now stays on Now. No lab: stay on Now.
   function openFirst() {
     var hash = location.hash || "";
-    if (!openingNow(hash) || typeof fetch !== "function") { route(); return; }
+    if (typeof fetch !== "function") { route(); return; }
     api("/api/roles").then(function (data) {
+      HP.rolesState = data || null;
       var still = location.hash || "";
-      if (openingNow(still) && !seatsChosen(data)) { location.hash = "#/setup"; return; }
+      var legacy = !!(data && data.migration && data.migration.legacy);
+      if (openingNow(still) && !seatsChosen(data) && !legacy) {
+        location.hash = "#/welcome";
+        return;
+      }
       route();
     }).catch(function () { route(); });
   }

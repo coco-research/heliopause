@@ -1,0 +1,1 @@
+{"checks": {"ci": "none", "review": "none", "tests": "pass"}, "from": {"role": "factory", "tool": "cursor"}, "id": "m-ac0000000001", "kind": "job", "reply_to": null, "repo": "acme-api", "state": "done", "summary": "Retry fix is in PR #14, tests pass", "to": {"role": "lab"}, "ts": "{{utc today 11:42}}"}

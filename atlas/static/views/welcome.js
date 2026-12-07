@@ -1,0 +1,109 @@
+/* First-run Welcome view and Sample Company startup error state. */
+(function () {
+  var HP = window.HP || (window.HP = {});
+  HP.views = HP.views || {};
+
+  function ensureCss(href) {
+    if (typeof document === "undefined" || !document.querySelector || document.querySelector('link[href="' + href + '"]')) return;
+    var link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    (document.head || document.documentElement).appendChild(link);
+  }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function btn(label, cls, action, fn) {
+    var b = el("button", cls, label);
+    b.type = "button";
+    b.setAttribute("data-action", action);
+    b.addEventListener("click", fn);
+    return b;
+  }
+
+  function render(root, ctx) {
+    ensureCss("/views/setup.css");
+    ensureCss("/views/welcome.css");
+    var sampleError = false;
+    var busy = false;
+
+    function openSample() {
+      if (busy) return;
+      busy = true;
+      sampleError = false;
+      paint();
+      var onFail = function () { busy = false; sampleError = true; paint(); };
+      if (HP && typeof HP.switchMode === "function") return HP.switchMode("sample", onFail);
+      if (ctx && typeof ctx.api === "function") return ctx.api("/api/mode/sample", { method: "POST", body: {} }).then(function () { busy = false; }, onFail);
+      onFail();
+    }
+    function startSetup() { location.hash = "#/setup"; }
+
+    function paint() {
+      root.textContent = "";
+      root.className = "hp-setup hp-welcome";
+      root.appendChild(el("p", "eyebrow", "Welcome"));
+      root.appendChild(el("h1", "", "Heliopause runs your AI tools like a small company."));
+      root.appendChild(el("p", "lead", "Look around a sample company first, or connect your own tools. You can switch at any time."));
+
+      var cards = el("div", "cards two");
+      var sample = el("section", "card");
+      sample.appendChild(el("p", "tag", "Recommended · nothing to set up"));
+      sample.appendChild(el("p", "verb", "Explore Sample Company"));
+      sample.appendChild(el("p", "", "A made-up company, Acme Studio, with four roles and a morning of messages. It runs in a throwaway folder, so nothing in your home folder changes."));
+      var openBtn = btn("Open Sample Company", "btn btn-accent", "open-sample", openSample);
+      openBtn.disabled = busy;
+      sample.appendChild(openBtn);
+      cards.appendChild(sample);
+
+      var own = el("section", "card");
+      own.appendChild(el("p", "tag", "Your own setup"));
+      own.appendChild(el("p", "verb", "Connect My Tools"));
+      var ownDesc = el("p");
+      ownDesc.appendChild(document.createTextNode("Scan for Claude Code, Codex or Cursor on this Mac and set up your own local company ("));
+      ownDesc.appendChild(el("span", "mono", "~/.heliopause"));
+      ownDesc.appendChild(document.createTextNode(")."));
+      own.appendChild(ownDesc);
+      own.appendChild(btn("Start Setup Wizard", "btn", "start-setup", startSetup));
+      cards.appendChild(own);
+      root.appendChild(cards);
+
+      if (sampleError) {
+        var box = el("div", "note-box hp-sample-err");
+        box.setAttribute("role", "alert");
+        var res = el("p", "result bad");
+        var mk = el("span", "m", "▲");
+        mk.setAttribute("aria-hidden", "true");
+        res.appendChild(mk);
+        var msg = el("span");
+        msg.appendChild(el("b", "", "The sample company didn't open."));
+        msg.appendChild(document.createTextNode(" Heliopause couldn't make its throwaway folder (the disk may be full). Your own setup is untouched. Free some space and try again."));
+        res.appendChild(msg);
+        box.appendChild(res);
+        var acts = el("div", "acts");
+        acts.appendChild(btn("Try again", "btn btn-accent", "retry-sample", openSample));
+        acts.appendChild(btn("Start Setup Wizard instead", "btn", "setup-instead", startSetup));
+        box.appendChild(acts);
+        root.appendChild(box);
+      }
+
+      var note = el("p", "note");
+      note.appendChild(document.createTextNode("You started this with "));
+      note.appendChild(el("span", "mono", "heliopause up"));
+      note.appendChild(document.createTextNode(". If you already use "));
+      note.appendChild(el("span", "mono", "atlas"));
+      note.appendChild(document.createTextNode(" and "));
+      note.appendChild(el("span", "mono", "~/.atlas"));
+      note.appendChild(document.createTextNode(", they keep working."));
+      root.appendChild(note);
+    }
+
+    paint();
+  }
+
+  HP.views.welcome = { title: "Welcome", render: render };
+  if (typeof module !== "undefined" && module.exports) module.exports = { render: render };
+})();

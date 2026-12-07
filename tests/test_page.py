@@ -30,6 +30,7 @@ _CSP = (
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 _LINKS = (
+    "/favicon.svg",
     "/signal/fonts.css",
     "/signal/layout.css",
     "/signal/signal.css",

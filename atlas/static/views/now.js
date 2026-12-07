@@ -264,7 +264,6 @@
     render: function (root, ctx) {
       var stoppedAt = null;
       var last = null;
-      var appDir = "";
       var drawn = "";
       var sheet = false;
       var dirty = false;
@@ -297,6 +296,8 @@
         if (dead) return;
         drawn = viewKey(data, downAt);
         while (root.firstChild) root.removeChild(root.firstChild);
+        var rolesState = HP.rolesState || {};
+        if (rolesState.mode === "sample") root.appendChild(modeBar(rolesState));
         var head = pageHead(data, downAt);
         root.appendChild(head);
         if (downAt) root.appendChild(banner(downAt));
@@ -311,12 +312,41 @@
         if (HP.setPrivacy) HP.setPrivacy(!!data.github);
       }
 
+      function modeBar(rolesState) {
+        var bar = el("div", "modebar");
+        var what = el("div", "what");
+        var b = el("b");
+        b.textContent = "Sample company";
+        var desc = el("span");
+        var company = rolesState.company || "Acme Studio";
+        desc.textContent = company + ", made-up data in a throwaway folder. Nothing here is yours.";
+        what.appendChild(b);
+        what.appendChild(desc);
+        var acts = el("div", "acts");
+        var sw = el("button", "btn");
+        sw.type = "button";
+        sw.setAttribute("data-action", "switch-to-own");
+        sw.textContent = "Switch to My Setup";
+        sw.addEventListener("click", function () {
+          if (sw.disabled) return;
+          sw.disabled = true;
+          if (HP && typeof HP.switchMode === "function") {
+            HP.switchMode("own", function () { sw.disabled = false; });
+          } else {
+            sw.disabled = false;
+          }
+        });
+        acts.appendChild(sw);
+        bar.appendChild(what);
+        bar.appendChild(acts);
+        return bar;
+      }
+
       function pull() {
         if (dead) return;
         ctx.api("/api/now").then(function (data) {
           if (dead) return;
           var next = data || {};
-          if (next.app_dir) appDir = String(next.app_dir);
           // A good fetch always ends a stop, even when nothing else changed.
           var wasDown = stoppedAt;
           stoppedAt = null;
@@ -377,18 +407,16 @@
       }
 
       function banner(time) {
-        var dir = appDir || "~/Heliopause";
-        var up = "cd " + dir + " && python3 -B -m atlas up";
+        var up = "heliopause up";
+        var host = "127.0.0.1:4300";
+        if (typeof location !== "undefined" && location && location.port) host = "127.0.0.1:" + location.port;
         var down = el("div", "down");
+        down.setAttribute("role", "alert");
         var lead = el("p");
         lead.textContent = "This page stopped updating. Start it again:";
         var chip = el("code", "cmd");
-        var cd = el("span");
-        cd.textContent = "cd " + dir + " &&";
         var run = el("span");
-        run.textContent = "python3 -B -m atlas up";
-        chip.appendChild(cd);
-        chip.appendChild(document.createTextNode(" "));
+        run.textContent = up;
         chip.appendChild(run);
         var copy = el("button", "btn btn-sm");
         copy.type = "button";
@@ -405,14 +433,22 @@
           if (!clip || !clip.writeText) return selectChip();
           clip.writeText(up).then(function () { copy.textContent = "Copied"; }, selectChip);
         });
+        var retry = el("button", "btn btn-sm");
+        retry.type = "button";
+        retry.textContent = "Retry";
+        retry.addEventListener("click", function () { pull(); });
         var row = el("div", "cmd-row");
         row.appendChild(chip);
         row.appendChild(copy);
+        row.appendChild(retry);
+        var reach = el("p", "repo");
+        reach.textContent = "Could not reach Heliopause on " + host + ".";
         var note = el("p");
         note.textContent = "Reports sent while it was stopped may not arrive.";
         down.appendChild(mark("▲", "Heliopause stopped at " + time + ".", "fail"));
         down.appendChild(lead);
         down.appendChild(row);
+        down.appendChild(reach);
         down.appendChild(note);
         return down;
       }
@@ -698,8 +734,15 @@
         var h2 = el("h2");
         h2.textContent = "Your company";
         head.appendChild(h2);
-        sec.appendChild(head);
+        var rolesState = HP.rolesState || {};
         var seats = data.seats || {};
+        if (rolesState.mode === "sample") {
+          var total = ((seats.hq || []).length) + ((seats.lab || []).length) + ((seats.factory || []).length);
+          var tag = el("span", "repo");
+          tag.textContent = (rolesState.company || "Acme Studio") + " · " + nWord(total, "role", "roles");
+          head.appendChild(tag);
+        }
+        sec.appendChild(head);
         var pair = lanes(tally(data), blank);
         var grid = el("div", "roles");
         grid.appendChild(column("hq", seats.hq, data, blank));
@@ -735,7 +778,8 @@
         var b = el("b");
         b.textContent = m.name || "";
         var tool = el("span");
-        tool.textContent = isYou ? "In this page" : toolName(m.tool);
+        var rolesState = HP.rolesState || {};
+        tool.textContent = isYou ? "In this page" : (!m.tool && rolesState.mode === "sample" ? "Sample person" : toolName(m.tool));
         id.appendChild(b);
         id.appendChild(tool);
         var waiting = m.waiting || 0;

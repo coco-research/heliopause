@@ -17,3 +17,4 @@ atlas/detect.py:_cli:shutil.which only searches PATH for a tool's CLI (stat call
 atlas/kit/__init__.py:_run:shutil.which only searches PATH for a host CLI (stat calls); it writes nothing.
 atlas/kit/__init__.py:_command_version:shutil.which only searches PATH for a tool's CLI (stat calls); it writes nothing.
 atlas/role_brief.py:_editor:shutil.which only searches PATH for vi as the fallback editor; it writes nothing.
+atlas/__main__.py:_reexec:os.execve re-executes this server on POST /api/mode/{sample,own} behind _ui_gate with fixed heliopause up args or saved startup argv.
