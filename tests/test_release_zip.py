@@ -322,6 +322,8 @@ def _release_zip_body(tmp_path: Path, key: Path, agent: dict[str, str]) -> None:
 
 def _git(repo: Path, *args: str) -> None:
     env = os.environ.copy()
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_AUTHOR_NAME"] = "t"
     env["GIT_AUTHOR_EMAIL"] = "t@example.com"
     env["GIT_COMMITTER_NAME"] = "t"
