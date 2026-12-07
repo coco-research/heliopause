@@ -56,6 +56,12 @@
       o.value = choices[i].role;
       sel.appendChild(o);
     }
+    sel.value = choices[0].role;
+    if (opts.initialRole != null) {
+      for (var j = 0; j < choices.length; j++) {
+        if (choices[j].role === opts.initialRole) { sel.value = opts.initialRole; break; }
+      }
+    }
     toLab.appendChild(sel);
 
     var msgLab = el("label");
@@ -175,10 +181,29 @@
     sendBtn.addEventListener("click", submit);
     cancelBtn.addEventListener("click", onCancel);
     host.appendChild(box);
-    if (!opts.delivered && inp.focus) {
+    if (opts.focusRestore) {
+      var focusEl = opts.focusRestore.active === "to" ? sel : (opts.focusRestore.active === "msg" ? inp : null);
+      if (focusEl && focusEl.focus) {
+        focusEl.focus();
+        if (focusEl === inp && typeof inp.setSelectionRange === "function" &&
+            typeof opts.focusRestore.start === "number" && typeof opts.focusRestore.end === "number") {
+          try { inp.setSelectionRange(opts.focusRestore.start, opts.focusRestore.end); } catch (e) {}
+        }
+      }
+    } else if (!opts.delivered && inp.focus) {
       inp.focus();
       if (typeof setTimeout === "function") setTimeout(function () { if (inp.focus) inp.focus(); }, 0);
     }
+    box._hpDraft = function () {
+      var active = document.activeElement === inp ? "msg" : (document.activeElement === sel ? "to" : null);
+      return {
+        text: inp.value,
+        role: sel.value,
+        active: active,
+        start: typeof inp.selectionStart === "number" ? inp.selectionStart : null,
+        end: typeof inp.selectionEnd === "number" ? inp.selectionEnd : null
+      };
+    };
     return box;
   }
 

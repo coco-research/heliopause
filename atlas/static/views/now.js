@@ -280,6 +280,7 @@
       var sheet = false;
       var dirty = false;
       var composerOpen = false;
+      var composerBox = null;
       var lastSentId = "";
       var lastDelivered = null;
       var legacyDismissed = false;
@@ -369,12 +370,15 @@
 
       function openComposer() {
         composerOpen = true;
+        composerBox = null;
         lastDelivered = null;
         if (last) draw(last, stoppedAt);
       }
 
       function draw(data, downAt) {
         if (dead) return;
+        var draft = (composerOpen && composerBox && typeof composerBox._hpDraft === "function") ? composerBox._hpDraft() : null;
+        composerBox = null;
         drawn = viewKey(data, downAt);
         while (root.firstChild) root.removeChild(root.firstChild);
         var rolesState = HP.rolesState || {};
@@ -384,7 +388,7 @@
         root.appendChild(head);
         if (downAt) root.appendChild(banner(downAt));
         var body = el("div", downAt ? "stale" : "");
-        if (data) fill(body, data);
+        if (data) fill(body, data, draft);
         root.appendChild(body);
         setLive(downAt);
         if (!data) return;
@@ -547,13 +551,13 @@
         return down;
       }
 
-      function fill(body, data) {
+      function fill(body, data, draft) {
         var blank = emptyDay(data);
         var asks = byTs(data.needs_you, false);
         var moving = byTs(data.moving, true);
         body.appendChild(waiting(asks, data));
         body.appendChild(company(data, blank));
-        body.appendChild(movingSec(moving, data));
+        body.appendChild(movingSec(moving, data, draft));
       }
 
       function waiting(asks, data) {
@@ -926,7 +930,7 @@
         return slot;
       }
 
-      function movingSec(moving, data) {
+      function movingSec(moving, data, draft) {
         var sec = el("section", "sec");
         var head = el("div", "sec-h");
         var h2 = el("h2");
@@ -948,12 +952,16 @@
         }
         sec.appendChild(head);
         if (composerOpen && HP.composer && typeof HP.composer.mount === "function") {
-          HP.composer.mount(sec, {
+          composerBox = HP.composer.mount(sec, {
             api: ctx.api,
             rolesState: HP.rolesState || {},
             delivered: lastDelivered,
+            initialText: draft ? draft.text : undefined,
+            initialRole: draft ? draft.role : undefined,
+            focusRestore: draft && draft.active ? draft : null,
             onCancel: function () {
               composerOpen = false;
+              composerBox = null;
               lastDelivered = null;
               if (last) draw(last, stoppedAt);
             },

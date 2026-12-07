@@ -44,15 +44,20 @@ Node.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
 Node.prototype.getAttribute = function (k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; };
 Node.prototype.addEventListener = function (t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); };
 Node.prototype.click = function () { (this.listeners.click || []).slice().forEach(function (fn) { fn({}); }); };
+Node.prototype.dispatch = function (t) { (this.listeners[t] || []).slice().forEach(function (fn) { fn({}); }); };
+Node.prototype.focus = function () { doc.activeElement = this; };
+Node.prototype.setSelectionRange = function (s, e) { this.selectionStart = s; this.selectionEnd = e; };
 function walk(n, acc) { acc.push(n); n.children.forEach(function (c) { walk(c, acc); }); return acc; }
 function byAction(root, act) { return walk(root, []).find(function (n) { return n.getAttribute && n.getAttribute("data-action") === act; }) || null; }
+function byId(root, id) { return walk(root, []).find(function (n) { return n.id === id; }) || null; }
 
 var root = new Node("div");
 var intervals = [];
 var doc = {
+  activeElement: null,
   createElement: function (t) { return new Node(t); },
   createTextNode: function (t) { var n = new Node("#text"); n._text = String(t); return n; },
-  getElementById: function () { return null; },
+  getElementById: function (id) { return byId(root, id); },
   addEventListener: function () {},
   removeEventListener: function () {}
 };
@@ -70,7 +75,8 @@ var sb = {
       mode: "sample",
       company: "Acme Studio",
       nodes: [
-        { id: "builder", label: "Builder", role: "factory" }
+        { id: "builder", label: "Builder", role: "factory" },
+        { id: "planner", label: "Planner", role: "lab" }
       ],
       roles: { hq: "you", lab: "claude-code", factory: ["cursor"] }
     },
@@ -130,10 +136,26 @@ var ctx = {
   await flush(); await flush(); await flush();
   var afterSendText = root.textContent;
 
+  // Simulate the user typing a second message and picking another role while the delivered result shows.
+  var mode = process.argv[3] || "basic";
+  var typed = "second message in progress";
+  if (mode === "typing") {
+    var selBefore = byId(root, "hp-compose-to");
+    var inpBefore = byId(root, "hp-compose-msg");
+    selBefore.value = "lab";
+    inpBefore.focus();
+    inpBefore.value = typed;
+    inpBefore.selectionStart = 12;
+    inpBefore.selectionEnd = 12;
+    inpBefore.dispatch("input");
+  }
+
   // Trigger the next live poll interval after delivery.
   intervals[0].fn();
   await flush(); await flush(); await flush();
   var afterPollText = root.textContent;
+  var inpAfter = byId(root, "hp-compose-msg");
+  var selAfter = byId(root, "hp-compose-to");
 
   console.log(JSON.stringify({
     pollCount: intervals.length,
@@ -141,26 +163,47 @@ var ctx = {
     hasDeliveredAfterSend: afterSendText.indexOf("Delivered") >= 0,
     hasSentAfterSend: afterSendText.indexOf(msgSent.summary) >= 0,
     hasLaterAfterPoll: afterPollText.indexOf(msgLater.summary) >= 0,
-    stillShowsDelivered: afterPollText.indexOf("Delivered") >= 0
+    stillShowsDelivered: afterPollText.indexOf("Delivered") >= 0,
+    inputValueAfterPoll: inpAfter ? inpAfter.value : null,
+    roleValueAfterPoll: selAfter ? selAfter.value : null,
+    focusedInputAfterPoll: doc.activeElement === inpAfter,
+    selectionStartAfterPoll: inpAfter ? inpAfter.selectionStart : null,
+    selectionEndAfterPoll: inpAfter ? inpAfter.selectionEnd : null,
+    counterUpdated: afterPollText.indexOf(typed.length + " / 200") >= 0
   }));
 })();
 """
 
 
-def test_now_poll_redraws_list_after_test_message_delivery() -> None:
+def _run_harness(mode: str = "basic") -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not installed")
     res = subprocess.run(
-        [node, "-e", _HARNESS, str(COMPOSER_JS), str(NOW_JS)],
+        [node, "-e", _HARNESS, str(COMPOSER_JS), str(NOW_JS), mode],
         capture_output=True,
         text=True,
         timeout=15,
         check=True,
     )
-    out = json.loads(res.stdout.strip())
+    return json.loads(res.stdout.strip())
+
+
+def test_now_poll_redraws_list_after_test_message_delivery() -> None:
+    out = _run_harness("basic")
     assert out["pollCount"] >= 1
     assert out["hasDeliveredAfterSend"] is True
     assert out["hasSentAfterSend"] is True
     assert out["hasLaterAfterPoll"] is True, f"Now view froze after delivery: {out}"
     assert out["stillShowsDelivered"] is True
+
+
+def test_now_poll_keeps_typed_text_and_focus_after_delivery() -> None:
+    out = _run_harness("typing")
+    assert out["hasLaterAfterPoll"] is True
+    assert out["stillShowsDelivered"] is True
+    assert out["inputValueAfterPoll"] == "second message in progress", f"poll cleared typed text: {out}"
+    assert out["roleValueAfterPoll"] == "lab", f"poll reset role selection: {out}"
+    assert out["focusedInputAfterPoll"] is True, f"poll lost input focus: {out}"
+    assert out["selectionStartAfterPoll"] == 12 and out["selectionEndAfterPoll"] == 12
+    assert out["counterUpdated"] is True
