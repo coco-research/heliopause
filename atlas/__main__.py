@@ -146,7 +146,7 @@ def _roles_payload(server) -> dict:
 
 
 def _mode_post(handler, target: str) -> tuple[int, dict]:
-    """POST /api/mode/sample or /api/mode/own behind _ui_gate (B4, B5, D1)."""
+    """POST /api/mode/sample or /api/mode/own behind _ui_gate."""
     from atlas import labfs, lifecycle
 
     data = _ui_gate(handler.server.ui_nonce, handler.headers, handler.rfile, handler.server.server_address[1])
@@ -164,7 +164,7 @@ def _mode_post(handler, target: str) -> tuple[int, dict]:
             new_dir = lifecycle.prepare_sample_dir()
             orig = lifecycle.get_orig_exec()
             if orig is not None:
-                blob = json.dumps({"argv": _with_port(orig[0], port), "env": orig[1]}).encode("utf-8")
+                blob = json.dumps({"argv": _with_port(orig[0], port), "atlas_lab": orig[1]}).encode("utf-8")
                 labfs.write(new_dir, _SAMPLE_ORIGIN, blob, 0o600)
         except (OSError, SystemExit):
             if new_dir is not None:
@@ -175,10 +175,11 @@ def _mode_post(handler, target: str) -> tuple[int, dict]:
             return 507, {"error": "sample_unavailable"}
         argv = [sys.executable, "-B", "-m", "heliopause", "up", "--sample-dir", str(new_dir), "--port", str(port)]
         handler.server._pending_exec = (argv, clean_env)
+        handler.server._pending_cleanup = new_dir
         return 202, {"mode": "sample", "restarting": True}
     if sample_dir is None:
         return 200, {"mode": "own", "restarting": False}
-    target_argv, target_env = [sys.executable, "-B", "-m", "heliopause", "up", "--port", str(port)], clean_env
+    target_argv, target_env = [sys.executable, "-B", "-m", "heliopause", "up", "--port", str(port)], dict(clean_env)
     try:
         raw = labfs.read(sample_dir, _SAMPLE_ORIGIN)
         saved = json.loads(raw.decode("utf-8")) if raw else None
@@ -187,10 +188,10 @@ def _mode_post(handler, target: str) -> tuple[int, dict]:
     if (
         isinstance(saved, dict) and isinstance(saved.get("argv"), list) and saved["argv"]
         and all(isinstance(x, str) for x in saved["argv"])
-        and isinstance(saved.get("env"), dict)
-        and all(isinstance(k, str) and isinstance(v, str) for k, v in saved["env"].items())
     ):
-        target_argv, target_env = saved["argv"], saved["env"]
+        target_argv = saved["argv"]
+        if isinstance(saved.get("atlas_lab"), str):
+            target_env["ATLAS_LAB"] = saved["atlas_lab"]
     lifecycle.skip_sample_cleanup()
     try:
         labfs.remove_sample_dir(sample_dir)
@@ -679,7 +680,7 @@ def main(argv: list[str] | None = None, prog: str = "heliopause") -> None:
     if "--sample-dir" not in args_list and not (args_list and args_list[0] == "up" and "--demo" in args_list):
         from atlas import lifecycle
 
-        lifecycle.set_orig_exec(_orig_argv_for(args_list), os.environ)
+        lifecycle.set_orig_exec(_orig_argv_for(args_list), os.environ.get("ATLAS_LAB"))
     if args_list and args_list[0] == "demo-path":
         # Installed tree: demo/generic sits next to the package, not in the caller's cwd.
         print(Path(__file__).resolve().parent.parent / "demo" / "generic")
@@ -792,7 +793,15 @@ def main(argv: list[str] | None = None, prog: str = "heliopause") -> None:
         httpd.server_close()
     pending = getattr(httpd, "_pending_exec", None)
     if pending is not None:
-        _reexec(*pending)
+        try:
+            _reexec(*pending)
+        except OSError:
+            drop = getattr(httpd, "_pending_cleanup", None)
+            if drop is not None:
+                from atlas import labfs
+
+                labfs.remove_sample_dir(drop)
+            raise
 
 
 # Tests import this module with ATLAS_LAB already final (unset, or set in the environment).

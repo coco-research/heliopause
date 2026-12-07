@@ -2,18 +2,18 @@
 
     python3 scripts/demo_serve.py --port 4390
 
-Copies demo/home into --root (a new temp directory when omitted), fills every
-template token in America/New_York, then runs ``python -m atlas --demo``
+Copies demo/acme into --root (a new temp directory when omitted), fills every
+template token in America/New_York or UTC, then runs Heliopause against --root
 and appends one fictional board line every 1/rate seconds. Ctrl+C stops both.
 
 Tokens, filled relative to ``now``:
 
-    {{now-5m}}  {{now-2h}}  {{now+3d}}  {{now-30s}}   wall clock, YYYY-MM-DD HH:MM ET
+    {{now-5m}}  {{now-2h}}  {{now+3d}}  {{now-30s}}   wall clock, YYYY-MM-DD HH:MM NY
     {{today 09:10}}  {{today+2d 09:10}}              that NY clock (today is midnight)
     {{date today+14d}}                              YYYY-MM-DD
     {{mmdd today+2d}}                               MM-DD
     {{epoch now-20m}}                               unix seconds, unquoted in JSON
-    {{iso now-40m}}  {{iso today+6d 00:00}}          YYYY-MM-DDTHH:MM:SS±HH:MM
+    {{iso now-40m}}  {{utc today 11:42}}            ISO-8601 offset or UTC (Z)
 
 ``now`` is the instant. ``today`` is that instant's NY midnight. The offset
 (s, m, h, d) is applied first, then the optional HH:MM replaces the clock.
@@ -226,15 +226,14 @@ def _stop(proc: subprocess.Popen) -> None:
         proc.wait()
 
 
-def serve(root: Path, port: int, rate: float, generic: bool = False) -> int:
-    """Run atlas and append board lines until Ctrl+C or the child exits."""
+def serve(root: Path, port: int, rate: float, generic: bool = False, caller_root: bool = False) -> int:
+    """Run Heliopause and append board lines until Ctrl+C or the child exits."""
     print(f"demo root: {root}", flush=True)
-    if generic:
-        cmd = [sys.executable, "-m", "atlas", "--lab", str(root), "--port", str(port)]
-        board = root / "board.md"
+    if generic or caller_root:
+        cmd = [sys.executable, "-B", "-m", "atlas", "--lab", str(root), "--root", str(root), "--port", str(port)]
     else:
         cmd = [sys.executable, "-B", "-m", "heliopause", "up", "--sample-dir", str(root), "--port", str(port)]
-        board = root / "board.md"
+    board = root / "board.md"
     proc = subprocess.Popen(cmd, cwd=ROOT)
     posters = GENERIC_POSTERS if generic else POSTERS
     index = 0
@@ -264,9 +263,12 @@ def main(argv: list[str] | None = None) -> None:
     if args.rate <= 0:
         raise SystemExit("rate must be > 0")
     prefix = "atlas-demo-" if args.generic else "heliopause-sample-"
-    dest = args.root if args.root is not None else Path(tempfile.mkdtemp(prefix=prefix))
+    caller_root = args.root is not None
+    dest = args.root if caller_root else Path(tempfile.mkdtemp(prefix=prefix))
     dest = prepare(dest, generic=args.generic)
-    code = serve(dest, args.port, args.rate, generic=args.generic)
+    if not caller_root and not args.generic:
+        (dest / ".heliopause-sample").write_text("1\n", encoding="utf-8")
+    code = serve(dest, args.port, args.rate, generic=args.generic, caller_root=caller_root)
     if code:
         raise SystemExit(code)
 
