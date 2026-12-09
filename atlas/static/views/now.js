@@ -400,7 +400,7 @@
       }
 
       function captureComposerFocus() {
-        if (!composerOpen || !composerState || typeof document === "undefined") return;
+        if (!composerOpen || !composerState || !composerState.live || typeof document === "undefined") return;
         var active = document.activeElement;
         if (!active || typeof root.contains !== "function") return;
         if (!root.contains(active)) {

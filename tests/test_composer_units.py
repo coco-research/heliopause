@@ -238,7 +238,7 @@ def test_single_duration_formatter_and_explicit_null_checks() -> None:
     formatter_defs = [
         p.relative_to(ROOT).as_posix()
         for p in static_files
-        if re.search(r'(?:function\s+fmt|HP\.fmtMs\s*=|\(\s*v\s*/\s*1000\s*\)\.toFixed\(1\))', p.read_text(encoding="utf-8"))
+        if re.search(r'(?:function\s+fmt|HP\.fmtMs\s*=(?!=)|\(\s*v\s*/\s*1000\s*\)\.toFixed\(1\))', p.read_text(encoding="utf-8"))
     ]
     assert formatter_defs == ["atlas/static/app.js"], formatter_defs
 
@@ -246,6 +246,6 @@ def test_single_duration_formatter_and_explicit_null_checks() -> None:
     assert html.index('src="/app.js"') < html.index('src="/views/composer.js"')
 
     composer_src = COMPOSER_JS.read_text(encoding="utf-8")
-    assert "!= null" not in composer_src and "== null" not in composer_src
+    assert re.search(r"(?<![=!])(?:!=|==)\s*null\b", composer_src) is None
     assert "fmtMs(" in composer_src
     assert "fmtMeasured" not in SETUP_JS.read_text(encoding="utf-8")

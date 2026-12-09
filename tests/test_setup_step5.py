@@ -18,8 +18,22 @@ NONE = "I didn't find anything to flag in Hooks & checks or Repo standard."
 HIDDEN = "HIDDEN-FINDING-LINE"
 
 _HARNESS = r"""
+const fs = require("fs");
+const vm = require("vm");
 global.window = global;
-require(process.argv[1]);
+const appDocEl = { attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] || null; } };
+const appSb = {
+  window: null,
+  document: { documentElement: appDocEl, addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, getElementById() { return null; }, createElement() { return { style: {}, setAttribute() {}, appendChild() {}, addEventListener() {} }; }, createTextNode() { return {}; } },
+  location: { hash: "", port: "4300", protocol: "http:", host: "127.0.0.1:4300" },
+  localStorage: { getItem() { return null; }, setItem() {} },
+  matchMedia() { return { matches: false, addEventListener() {} }; },
+  addEventListener() {},
+  console, setTimeout, clearTimeout,
+};
+appSb.window = appSb;
+vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), appSb);
+global.HP = appSb.HP;
 const view = require(process.argv[2]);
 let innerHTMLSets = 0;
 function makeEl(tag) {
