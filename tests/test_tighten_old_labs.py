@@ -143,3 +143,20 @@ def test_up_writes_no_marker_when_existing_lab_is_already_owner_only(tmp_path: P
     _run_up(monkeypatch, lab)
 
     assert not (lab / ".atlas" / "modes-tightened").exists()
+
+
+def test_up_ignores_symlinked_marker_and_still_tightens(tmp_path: Path, monkeypatch) -> None:
+    _setup_env(tmp_path, monkeypatch)
+    outside = tmp_path / "outside-marker.txt"
+    outside.write_text("leave\n", encoding="utf-8")
+    outside.chmod(0o644)
+
+    lab = tmp_path / "lab-linked-marker"
+    _make_old_lab(lab)
+    (lab / ".atlas" / "modes-tightened").symlink_to(outside)
+
+    _run_up(monkeypatch, lab)
+
+    assert _mode(lab / "board.md") == 0o600
+    assert (lab / ".atlas" / "modes-tightened").is_symlink()
+    assert _mode(outside) == 0o644

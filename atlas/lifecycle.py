@@ -41,7 +41,8 @@ _TIGHTEN_DIRS = (
 def tighten_old_lab(lab: Path) -> bool:
     """Tighten Heliopause-created paths in an existing lab once to owner-only modes (0600/0700)."""
     try:
-        if labfs.lstat(lab, _TIGHTEN_MARKER) is not None:
+        st = labfs.lstat(lab, _TIGHTEN_MARKER)
+        if st is not None and stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
             return False
     except labfs.Refused:
         return labfs.tighten_lab(lab, _TIGHTEN_ROOT_FILES, _TIGHTEN_DIRS) > 0
@@ -222,11 +223,11 @@ def up(argv: list[str] | None = None) -> int:
             raise SystemExit(1) from None
         print(f"Created {lab}. Nothing outside it changed.", flush=True)
         created = True
-    if not created:
-        tighten_old_lab(lab)
     legacy_existing = not created and (
         (lab / ".atlas").exists() or paths.is_legacy_layout()["legacy"]
     )
+    if not created:
+        tighten_old_lab(lab)
     if not legacy_existing:
         try:
             echo_job(lab)
