@@ -361,7 +361,7 @@ def _is_plain_file(st: os.stat_result | None) -> bool:
     return st is not None and stat.S_ISREG(st.st_mode) and st.st_nlink == 1
 
 
-def _has_echo_locked(base: Path, to_role: str, text: str) -> bool:
+def _has_echo_locked(base: Path, to_role: str, text: str, *, write_marker: bool = False) -> bool:
     default = text == ECHO_SUMMARY
     marker_rel = _queue("done", to_role, _ECHO_MARKER)
     if default:
@@ -370,9 +370,16 @@ def _has_echo_locked(base: Path, to_role: str, text: str) -> bool:
             if not _is_plain_file(marker_st):
                 raise labfs.Refused(str(base / marker_rel), "it is not a regular file")
             return True
-        if to_role == "factory" and _is_plain_file(labfs.lstat(base, _LEGACY_ECHO_FILE)):
-            labfs.write(base, marker_rel, b"1\n", 0o600)
-            return True
+        if to_role == "factory":
+            try:
+                legacy_st = labfs.lstat(base, _LEGACY_ECHO_FILE)
+            except labfs.Refused:
+                # Ignore a symlinked legacy queue folder; never follow links.
+                legacy_st = None
+            if _is_plain_file(legacy_st):
+                if write_marker:
+                    labfs.write(base, marker_rel, b"1\n", 0o600)
+                return True
     summaries = (ECHO_SUMMARY, *_LEGACY_ECHO_SUMMARIES) if default else (text,)
     for area in ("inbox", "done"):
         rel_dir = f".heliopause/{area}/{to_role}"
@@ -399,7 +406,7 @@ def _has_echo_locked(base: Path, to_role: str, text: str) -> bool:
                 and msg.get("from") == {"role": "hq", "tool": "heliopause"}
                 and msg.get("to") == {"role": to_role}
             ):
-                if default:
+                if default and write_marker:
                     labfs.write(base, marker_rel, b"1\n", 0o600)
                 return True
     return False
@@ -411,10 +418,13 @@ def has_echo(root: Path | str, to_role: str = "factory", text: str = ECHO_SUMMAR
         return False
     base = Path(root)
     with _role_lock(base, to_role):
-        return _has_echo_locked(base, to_role, text)
+        return _has_echo_locked(base, to_role, text, write_marker=False)
 
 
 def _echo_locked(base: Path, to_role: str, msg: dict) -> dict:
+    errors = validate(msg)
+    if errors:
+        _refuse(errors)
     _send_locked(base, msg)
     _set_state_locked(base, to_role, msg["id"], "done")
     _ack_locked(base, to_role, msg["id"])
@@ -438,7 +448,7 @@ def echo_once(
     msg = new_message("hq", "heliopause", to_role, "job", text, repo=None, now=now)
     base = Path(root)
     with _role_lock(base, to_role):
-        if _has_echo_locked(base, to_role, text):
+        if _has_echo_locked(base, to_role, text, write_marker=True):
             return None
         return _echo_locked(base, to_role, msg)
 
