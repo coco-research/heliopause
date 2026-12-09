@@ -111,10 +111,9 @@ def board_line(lab: Path, text: str) -> None:
 def echo_job(lab: Path) -> bool:
     from atlas import roles
 
-    if roles.has_echo(lab, "factory", roles.ECHO_SUMMARY):
+    if roles.echo_once(lab, "factory", roles.ECHO_SUMMARY) is None:
         return False
     stamp = _stamp(lab)
-    roles.echo(lab, "factory", roles.ECHO_SUMMARY)
     _board(lab, f"{stamp} · Worker · working · Echo job started")
     _board(lab, f"{stamp} · Worker · done · Echo job delivered")
     return True
