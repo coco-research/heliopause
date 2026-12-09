@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -229,3 +230,25 @@ def test_repo_workflows_would_be_stopped() -> None:
     result = run(str(REPO_ROOT))
     assert result.returncode == 3
     assert "self-hosted" in result.stderr
+
+
+def test_repo_ci_has_cached_e2e_job_and_pinned_shas() -> None:
+    text = REPO_CI.read_text(encoding="utf-8")
+    assert run(str(REPO_ROOT)).returncode == 0
+    uses = re.findall(r"^\s*-?\s*uses:\s*([^\s#]+)", text, flags=re.MULTILINE)
+    assert uses
+    for ref in uses:
+        assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", ref), f"unpinned action ref: {ref}"
+
+    assert "\n  e2e:\n" in text
+    e2e = text.split("\n  e2e:\n", 1)[1]
+    assert 'python-version: "3.13"' in e2e
+    assert "pytest==9.0.2" in e2e
+    assert "playwright==1.59.0" in e2e
+    assert "path: ~/.cache/pip" in e2e
+    assert "path: ~/.cache/ms-playwright" in e2e
+    assert "key: ${{ runner.os }}-playwright-1.59.0" in e2e
+    assert "python -m playwright install-deps chromium" in e2e
+    assert "python -m playwright install --with-deps chromium" in e2e
+    assert "cache-hit == 'true'" in e2e
+    assert "cache-hit != 'true'" in e2e
