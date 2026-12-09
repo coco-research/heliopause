@@ -259,7 +259,7 @@ async function main() {
     function () { return Promise.reject(new Error("HTTP 500")); }
   );
   if (h1(noNow.root) !== "You're set up.") throw new Error("noNow title");
-  if (para(noNow.root, "proof").textContent !== "●Self-test passed · went through Builder's queue in 1 ms (measured)") {
+  if (para(noNow.root, "proof").textContent !== "●Self-test passed · wrote, read back and removed a check file in Builder's inbox in 1 ms (measured)") {
     throw new Error("noNow proof");
   }
   if (find(noNow.root, function (el) { return el.tagName === "P" && el.className === "quiet"; })) {
