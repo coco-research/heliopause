@@ -217,11 +217,6 @@
     });
   }
 
-  function fmtMeasured(ms) {
-    var v = typeof ms === "number" && isFinite(ms) && ms >= 0 ? ms : 0;
-    return v >= 100 ? (v / 1000).toFixed(1) + " s" : v + " ms";
-  }
-
   function nowLink(primary, msgs) {
     var go = el("a", primary ? "btn btn-accent" : "btn");
     go.textContent = msgs > 0 ? "Open Now (" + msgs + " " + (msgs === 1 ? "message" : "messages") + ")" : "Open Now";
@@ -448,7 +443,8 @@
       return;
     }
     var pack = findingPayload || { finding: null, none_line: NONE_LINE };
-    var counts = (nowPayload && nowPayload.counts) || {};
+    var hasCounts = !!(nowPayload && typeof nowPayload.counts === "object" && nowPayload.counts !== null);
+    var counts = hasCounts ? nowPayload.counts : {};
     var msgs = typeof counts.messages_today === "number" ? counts.messages_today : 0;
     var done = typeof counts.jobs_done_today === "number" ? counts.jobs_done_today : 0;
     root.appendChild(text("p", "eyebrow", "Set up"));
@@ -459,10 +455,13 @@
     proof.appendChild(dot);
     var psp = el("span");
     psp.appendChild(text("b", "", "Self-test passed"));
-    psp.appendChild(document.createTextNode(" · went through " + check.member + "'s queue in " + fmtMeasured(check.ms) + " (measured)"));
+    var dur = window.HP && typeof window.HP.fmtMs === "function" ? window.HP.fmtMs(check.ms) : "";
+    psp.appendChild(document.createTextNode(" · went through " + check.member + "'s queue in " + dur + " (measured)"));
     proof.appendChild(psp);
     root.appendChild(proof);
-    root.appendChild(text("p", "quiet", "Visible right away in Now: " + msgs + " " + (msgs === 1 ? "message" : "messages") + " today · " + done + " queue done"));
+    if (hasCounts) {
+      root.appendChild(text("p", "quiet", "Visible right away in Now: " + msgs + " " + (msgs === 1 ? "message" : "messages") + " today · " + done + " queue done"));
+    }
     if (pack.finding) {
       root.appendChild(text("p", "lead", "Here's one thing I found in your setup:"));
       var flag = el("p", "flag");

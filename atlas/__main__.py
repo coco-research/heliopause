@@ -122,6 +122,29 @@ def _orig_argv_for(args_list: list[str]) -> list[str]:
     return [sys.executable, "-B", "-m", "heliopause", *args_list]
 
 
+def _non_default_lab(server, lab_dir) -> str | None:
+    """Return the active --lab value when a non-default lab was selected (never for demo/sample)."""
+    if getattr(server, "sample_dir", None) is not None or getattr(server, "demo", False):
+        return None
+    from atlas import lifecycle, paths
+
+    orig = lifecycle.get_orig_exec()
+    if orig is not None:
+        argv, env_lab = orig
+        for idx, tok in enumerate(argv):
+            if tok == "--lab" and idx + 1 < len(argv) and argv[idx + 1]:
+                return argv[idx + 1]
+            if tok.startswith("--lab=") and tok[len("--lab="):]:
+                return tok[len("--lab="):]
+        if env_lab:
+            return env_lab
+        hp_lab = os.environ.get("HELIOPAUSE_LAB", "").strip()
+        return hp_lab or None
+    if lab_dir is not None and Path(lab_dir).resolve() != paths.default_lab().resolve():
+        return str(lab_dir)
+    return None
+
+
 def _roles_payload(server) -> dict:
     from atlas import labfs, paths
 
@@ -411,7 +434,11 @@ class Handler(BaseHTTPRequestHandler):
                 from atlas.screens import messages, now as screen_now
 
                 if path == "/api/now":
-                    code, payload = 200, screen_now(LAB_DIR)
+                    code, payload = 200, screen_now(
+                        LAB_DIR,
+                        port=self.server.server_address[1],
+                        lab_arg=_non_default_lab(self.server, LAB_DIR),
+                    )
                 else:
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                     code, payload = messages(LAB_DIR, query)

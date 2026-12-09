@@ -279,8 +279,8 @@
       var sheet = false;
       var dirty = false;
       var composerOpen = false;
+      var composerState = null;
       var lastSentId = "";
-      var lastDelivered = null;
       var legacyDismissed = false;
       var untrap = null;
       var timer = null;
@@ -288,6 +288,7 @@
 
       function stop() {
         dead = true;
+        if (composerState) composerState.live = null;
         if (timer) clearInterval(timer);
         timer = null;
         if (untrap) untrap();
@@ -313,7 +314,22 @@
         catch (e) { return false; }
       }
 
-      function legacyBanner() {
+      function legacyFolders(migration) {
+        var raw = migration && migration.legacy_present;
+        var out = [];
+        if (raw && raw.length) {
+          for (var i = 0; i < raw.length; i++) {
+            if (raw[i] === ".atlas" && out.indexOf("~/.atlas") < 0) out.push("~/.atlas");
+            else if (raw[i] === "atlas-lab" && out.indexOf("~/atlas-lab") < 0) out.push("~/atlas-lab");
+          }
+        }
+        if (!out.length) out.push("~/.atlas");
+        return out;
+      }
+
+      function legacyBanner(migration) {
+        var folders = legacyFolders(migration);
+        var primary = folders[0];
         var box = el("div", "note-box hp-legacy-banner");
         var p = el("p");
         var mk = el("span", "mk");
@@ -321,13 +337,15 @@
         mk.textContent = "◇";
         p.appendChild(mk);
         var b = el("b");
-        b.textContent = "Existing ~/.atlas setup found.";
+        b.textContent = "Existing " + primary + " setup found.";
         p.appendChild(b);
         p.appendChild(document.createTextNode(" Heliopause 1.0 is reading your existing "));
-        var c1 = el("span", "mono"); c1.textContent = "~/.atlas"; p.appendChild(c1);
-        p.appendChild(document.createTextNode(" and "));
-        var c2 = el("span", "mono"); c2.textContent = "~/atlas-lab"; p.appendChild(c2);
-        p.appendChild(document.createTextNode(" data with zero changes. Your "));
+        var c1 = el("span", "mono"); c1.textContent = folders[0]; p.appendChild(c1);
+        if (folders.length > 1) {
+          p.appendChild(document.createTextNode(" and "));
+          var c2 = el("span", "mono"); c2.textContent = folders[1]; p.appendChild(c2);
+        }
+        p.appendChild(document.createTextNode(" data. Your "));
         var c3 = el("span", "mono"); c3.textContent = "atlas"; p.appendChild(c3);
         p.appendChild(document.createTextNode(" command still works as an alias. Run "));
         var cmd = el("code", "k"); cmd.textContent = "heliopause migrate"; p.appendChild(cmd);
@@ -339,7 +357,7 @@
         var keep = el("button", "btn btn-accent");
         keep.type = "button";
         keep.setAttribute("data-action", "keep-legacy");
-        keep.textContent = "Keep using ~/.atlas";
+        keep.textContent = "Keep using " + primary;
         keep.addEventListener("click", function () {
           legacyDismissed = true;
           try { localStorage.setItem("heliopause.legacy-banner", "hidden"); } catch (e) {}
@@ -368,17 +386,52 @@
 
       function openComposer() {
         composerOpen = true;
-        lastDelivered = null;
+        composerState = {
+          sending: false,
+          delivered: null,
+          error: null,
+          text: undefined,
+          role: undefined,
+          focus: "msg",
+          initialFocus: true,
+          live: null
+        };
         if (last) draw(last, stoppedAt);
+      }
+
+      function captureComposerFocus() {
+        if (!composerOpen || !composerState || typeof document === "undefined") return;
+        var active = document.activeElement;
+        if (!active || typeof root.contains !== "function") return;
+        if (!root.contains(active)) {
+          if (active !== document.body) composerState.focus = null;
+          return;
+        }
+        if (active.id === "hp-compose-msg") {
+          composerState.focus = "msg";
+          composerState.selStart = active.selectionStart;
+          composerState.selEnd = active.selectionEnd;
+        } else if (active.id === "hp-compose-to") {
+          composerState.focus = "to";
+        } else if (active.getAttribute) {
+          var act = active.getAttribute("data-action");
+          if (act === "submit-test-message") composerState.focus = "submit";
+          else if (act === "cancel-test-message") composerState.focus = "cancel";
+          else if (act === "reload-page") composerState.focus = "reload";
+          else composerState.focus = null;
+        } else {
+          composerState.focus = null;
+        }
       }
 
       function draw(data, downAt) {
         if (dead) return;
+        captureComposerFocus();
         drawn = viewKey(data, downAt);
         while (root.firstChild) root.removeChild(root.firstChild);
         var rolesState = HP.rolesState || {};
         if (rolesState.mode === "sample") root.appendChild(modeBar(rolesState));
-        else if (rolesState.migration && rolesState.migration.legacy && !isLegacyHidden()) root.appendChild(legacyBanner());
+        else if (rolesState.migration && rolesState.migration.legacy && !isLegacyHidden()) root.appendChild(legacyBanner(rolesState.migration));
         var head = pageHead(data, downAt);
         root.appendChild(head);
         if (downAt) root.appendChild(banner(downAt));
@@ -443,7 +496,8 @@
             return;
           }
           last = next;
-          if (sheet || (composerOpen && !lastDelivered)) {
+          var composerIdle = composerOpen && composerState && !composerState.sending && !composerState.delivered && !composerState.error;
+          if (sheet || composerIdle) {
             dirty = true;
             setLive(null);
             return;
@@ -453,7 +507,8 @@
           if (dead) return;
           if (!stoppedAt) stoppedAt = localHM();
           if (viewKey(last, stoppedAt) === drawn) return;
-          if (sheet || (composerOpen && !lastDelivered)) {
+          var composerIdle = composerOpen && composerState && !composerState.sending && !composerState.delivered && !composerState.error;
+          if (sheet || composerIdle) {
             dirty = true;
             setLive(stoppedAt);
             return;
@@ -493,10 +548,20 @@
         return ph;
       }
 
+      function shellQuote(arg) {
+        var s = String(arg);
+        if (/^[A-Za-z0-9._\/~+-]+$/.test(s)) return s;
+        return "'" + s.replace(/'/g, "'\\''") + "'";
+      }
+
       function banner(time) {
+        var port = "";
+        if (last && typeof last.port === "number" && last.port > 0) port = String(last.port);
+        else if (typeof location !== "undefined" && location && location.port) port = String(location.port);
         var up = "heliopause up";
-        var host = "127.0.0.1:4300";
-        if (typeof location !== "undefined" && location && location.port) host = "127.0.0.1:" + location.port;
+        if (port && port !== "4300") up += " --port " + port;
+        if (last && typeof last.lab === "string" && last.lab) up += " --lab " + shellQuote(last.lab);
+        var host = "127.0.0.1:" + (port || "4300");
         var down = el("div", "down");
         down.setAttribute("role", "alert");
         var lead = el("p");
@@ -944,10 +1009,14 @@
           HP.composer.mount(sec, {
             api: ctx.api,
             rolesState: HP.rolesState || {},
-            delivered: lastDelivered,
+            state: composerState,
             onCancel: function () {
               composerOpen = false;
-              lastDelivered = null;
+              if (composerState) {
+                composerState.cancelled = true;
+                composerState.live = null;
+              }
+              composerState = null;
               if (last) draw(last, stoppedAt);
             },
             onDelivered: function (res, target) {
@@ -955,10 +1024,19 @@
               return ctx.api("/api/now").then(function (fresh) {
                 last = fresh || last;
                 var total = fresh && fresh.counts ? fresh.counts.messages_today : undefined;
-                lastDelivered = { res: res, target: target, totalMsgs: total };
+                if (composerState && !composerState.cancelled) {
+                  composerState.delivered = { res: res, target: target, totalMsgs: total };
+                  composerState.error = null;
+                }
                 draw(last, null);
                 return total;
-              }, function () { return undefined; });
+              }, function () {
+                if (composerState && !composerState.cancelled) {
+                  composerState.delivered = { res: res, target: target, totalMsgs: undefined };
+                  composerState.error = null;
+                }
+                return undefined;
+              });
             }
           });
         }

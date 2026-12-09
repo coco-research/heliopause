@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+APP_JS = ROOT / "atlas" / "static" / "app.js"
 COMPOSER_JS = ROOT / "atlas" / "static" / "views" / "composer.js"
 NOW_JS = ROOT / "atlas" / "static" / "views" / "now.js"
 
@@ -80,8 +81,9 @@ var sb = {
 };
 sb.window = sb;
 vm.createContext(sb);
-vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), sb, { filename: "composer.js" });
-vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), sb, { filename: "now.js" });
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), sb, { filename: "app.js" });
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), sb, { filename: "composer.js" });
+vm.runInContext(fs.readFileSync(process.argv[3], "utf8"), sb, { filename: "now.js" });
 
 function flush() { return new Promise(function (r) { setImmediate(r); }); }
 
@@ -152,7 +154,7 @@ def test_now_poll_redraws_list_after_test_message_delivery() -> None:
     if not node:
         pytest.skip("node not installed")
     res = subprocess.run(
-        [node, "-e", _HARNESS, str(COMPOSER_JS), str(NOW_JS)],
+        [node, "-e", _HARNESS, str(APP_JS), str(COMPOSER_JS), str(NOW_JS)],
         capture_output=True,
         text=True,
         timeout=15,
