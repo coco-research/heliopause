@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from atlas import hooks, init, labfs, lifecycle
+from atlas import hooks, init, labfs, lifecycle, roles
 from atlas.__main__ import main
 
 _SETTINGS = json.dumps({"theme": "dark", "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "/bin/true"}]}]}}, indent=2) + "\n"
@@ -55,6 +55,18 @@ def test_atlas_up_echo_job_never_overwrites_through_the_queue(box):
         lifecycle.echo_job(lab)
     _untouched(home, outside)
 
+    # Also exercise the write symlink refusal directly (not just has_echo's read/lock).
+    (inbox / "factory").unlink()
+    (inbox / "factory").mkdir()
+    msg = roles.new_message("hq", "heliopause", "factory", "job", roles.ECHO_SUMMARY)
+    (inbox / "factory" / f"{msg['id']}.json").symlink_to(outside / "pwned.json")
+    with pytest.raises(labfs.Refused):
+        roles.send(lab, msg)
+    (inbox / "factory" / "settings.json").symlink_to(home / ".claude" / "settings.json")
+    with pytest.raises(labfs.Refused):
+        labfs.write(lab, ".heliopause/inbox/factory/settings.json", b"{}", 0o600)
+    _untouched(home, outside)
+
 
 def test_atlas_up_never_appends_through_a_board_link(box):
     home, lab, outside = box
@@ -72,6 +84,19 @@ def test_atlas_up_never_moves_the_job_into_a_symlinked_folder(box):
     (done / "factory").symlink_to(outside, target_is_directory=True)
     with pytest.raises(labfs.Refused):
         lifecycle.echo_job(lab)
+    _untouched(home, outside)
+
+    # Also exercise ack / rename symlink refusal directly, bypassing has_echo's read check.
+    with pytest.raises(labfs.Refused):
+        roles.echo(lab, "factory", roles.ECHO_SUMMARY)
+    staged = next((lab / ".heliopause" / "inbox" / "factory").glob("m-*.json"))
+    with pytest.raises(labfs.Refused):
+        labfs.rename(
+            lab,
+            f".heliopause/inbox/factory/{staged.name}",
+            f".heliopause/done/factory/{staged.name}",
+            replace=True,
+        )
     _untouched(home, outside)
 
 
