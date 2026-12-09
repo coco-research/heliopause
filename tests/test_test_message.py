@@ -205,3 +205,68 @@ def test_roles_echo_and_idempotent_echo_job(tmp_path: Path) -> None:
     m = roles.echo(lab, "factory", "second message")
     assert m["state"] == "done" and (lab / ".heliopause" / "done" / "factory" / f"{m['id']}.json").is_file()
     assert screens.now(lab)["counts"]["messages_today"] == 2
+
+
+def test_roles_echo_is_atomic_and_unleasable_under_concurrent_consumer(tmp_path: Path, monkeypatch) -> None:
+    from contextlib import contextmanager
+    from email.message import Message
+    from io import BytesIO
+    from types import SimpleNamespace
+    from atlas import __main__ as atlas_main, init, roles
+
+    lab = tmp_path / "lab"
+    init.ensure(lab)
+    (lab / "atlas.json").write_text(json.dumps({"nodes": [{"id": "n1", "role": "factory"}]}), encoding="utf-8")
+    monkeypatch.setattr(atlas_main, "LAB", True)
+    monkeypatch.setattr(atlas_main, "LAB_DIR", lab)
+
+    real_lock = roles._role_lock
+    lock_entries = 0
+    leased_ids: list[str] = []
+    in_consumer = False
+
+    @contextmanager
+    def _racing_lock(root, role):
+        nonlocal lock_entries, in_consumer
+        if not in_consumer:
+            lock_entries += 1
+        with real_lock(root, role):
+            yield
+        # Right after echo releases the role lock, simulate a consumer racing to take + ack inbox items.
+        if not in_consumer:
+            in_consumer = True
+            try:
+                taken = roles.take(lab, "factory")
+                for item in taken:
+                    leased_ids.append(item["id"])
+                    roles.ack(lab, "factory", item["id"])
+            finally:
+                in_consumer = False
+
+    monkeypatch.setattr(roles, "_role_lock", _racing_lock)
+    payload = json.dumps({"to": "factory", "text": "concurrent probe"}).encode("utf-8")
+    headers = Message()
+    for k, v in (
+        ("Host", "127.0.0.1:8765"),
+        ("Origin", "http://127.0.0.1:8765"),
+        ("X-Atlas-UI", "test-nonce"),
+        ("Sec-Fetch-Site", "same-origin"),
+        ("Content-Type", "application/json"),
+        ("Content-Length", str(len(payload))),
+    ):
+        headers[k] = v
+    handler = SimpleNamespace(
+        server=SimpleNamespace(ui_nonce="test-nonce", server_address=("127.0.0.1", 8765)),
+        headers=headers,
+        rfile=BytesIO(payload),
+    )
+    code, body = atlas_main._test_message_post(handler)
+    assert code == 201, f"expected 201, got {code}: {body}"
+    assert body["ok"] is True
+    assert lock_entries == 1, f"echo took the role lock {lock_entries} times instead of 1"
+    assert leased_ids == [], f"consumer leased the test job: {leased_ids}"
+    done_path = lab / ".heliopause" / "done" / "factory" / f"{body['id']}.json"
+    assert done_path.is_file()
+    assert stat.S_IMODE(done_path.stat().st_mode) == 0o600
+    assert json.loads(done_path.read_text(encoding="utf-8"))["state"] == "done"
+    assert list((lab / ".heliopause" / "inbox" / "factory").glob("*.json")) == []

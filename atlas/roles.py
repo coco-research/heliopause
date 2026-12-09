@@ -422,20 +422,27 @@ def has_echo(root: Path | str, to_role: str = "factory", text: str = ECHO_SUMMAR
 
 
 def _echo_locked(base: Path, to_role: str, msg: dict) -> dict:
-    errors = validate(msg)
+    done_msg = {**msg, "state": "done"}
+    errors = validate(done_msg)
     if errors:
         _refuse(errors)
-    _send_locked(base, msg)
-    _set_state_locked(base, to_role, msg["id"], "done")
-    _ack_locked(base, to_role, msg["id"])
-    if msg["summary"] == ECHO_SUMMARY:
+    name = f"{done_msg['id']}.json"
+    inbox_hit = labfs.lstat(base, _queue("inbox", to_role, name)) is not None
+    done_hit = labfs.lstat(base, _queue("done", to_role, name)) is not None
+    if not (inbox_hit or done_hit):
+        labfs.makedirs(base, f".heliopause/done/{to_role}")
+        labfs.write(base, _queue("done", to_role, name), _dump(done_msg), 0o600)
+    if done_msg["summary"] == ECHO_SUMMARY:
         labfs.write(base, _queue("done", to_role, _ECHO_MARKER), b"1\n", 0o600)
-    return {**msg, "state": "done"}
+    return done_msg
 
 
 def echo(root: Path | str, to_role: str, text: str, now: datetime | None = None) -> dict:
-    """Send, mark done, and ack a real round-trip job message through labfs under the role lock."""
-    msg = new_message("hq", "heliopause", to_role, "job", text, repo=None, now=now)
+    """Validate and write a done-state test job directly into ``done/<to_role>/`` under one role lock."""
+    msg = {**new_message("hq", "heliopause", to_role, "job", text, repo=None, now=now), "state": "done"}
+    errors = validate(msg)
+    if errors:
+        _refuse(errors)
     base = Path(root)
     with _role_lock(base, to_role):
         return _echo_locked(base, to_role, msg)
@@ -444,8 +451,11 @@ def echo(root: Path | str, to_role: str, text: str, now: datetime | None = None)
 def echo_once(
     root: Path | str, to_role: str = "factory", text: str = ECHO_SUMMARY, now: datetime | None = None
 ) -> dict | None:
-    """Send one echo job under the role lock unless an echo already exists."""
-    msg = new_message("hq", "heliopause", to_role, "job", text, repo=None, now=now)
+    """Write one done-state echo job under the role lock unless an echo already exists."""
+    msg = {**new_message("hq", "heliopause", to_role, "job", text, repo=None, now=now), "state": "done"}
+    errors = validate(msg)
+    if errors:
+        _refuse(errors)
     base = Path(root)
     with _role_lock(base, to_role):
         if _has_echo_locked(base, to_role, text, write_marker=True):

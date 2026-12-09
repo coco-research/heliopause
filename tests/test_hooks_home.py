@@ -86,15 +86,18 @@ def test_atlas_up_never_moves_the_job_into_a_symlinked_folder(box):
         lifecycle.echo_job(lab)
     _untouched(home, outside)
 
-    # Also exercise ack / rename symlink refusal directly, bypassing has_echo's read check.
+    # Also exercise echo write and ack / rename symlink refusals directly, bypassing has_echo's read check.
     with pytest.raises(labfs.Refused):
         roles.echo(lab, "factory", roles.ECHO_SUMMARY)
-    staged = next((lab / ".heliopause" / "inbox" / "factory").glob("m-*.json"))
+    staged = roles.new_message("hq", "heliopause", "factory", "job", roles.ECHO_SUMMARY)
+    roles.send(lab, staged)
+    with pytest.raises(labfs.Refused):
+        roles.ack(lab, "factory", staged["id"])
     with pytest.raises(labfs.Refused):
         labfs.rename(
             lab,
-            f".heliopause/inbox/factory/{staged.name}",
-            f".heliopause/done/factory/{staged.name}",
+            f".heliopause/inbox/factory/{staged['id']}.json",
+            f".heliopause/done/factory/{staged['id']}.json",
             replace=True,
         )
     _untouched(home, outside)

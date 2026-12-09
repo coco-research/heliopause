@@ -45,7 +45,7 @@ jobs:
           python -m pytest tests -q -rs
 
   e2e:
-    name: e2e
+    name: e2e (playwright, py3.13, ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -86,7 +86,7 @@ jobs:
         shell: bash
         run: python -m playwright install --with-deps chromium
 
-      - name: e2e
+      - name: playwright e2e
         shell: bash
         run: python -m pytest tests/test_first_run_e2e.py -q -rs
 
