@@ -1,7 +1,7 @@
 /* Inline test-message composer and expired-key error state. */
 (function () {
   var HP = window.HP || (window.HP = {});
-  var DEFAULT_TEXT = "Hello from Now. Checking the local queue round trip.";
+  var DEFAULT_TEXT = "Hello from Now. This is a test message.";
   var ORDER = ["factory", "lab", "hq"];
   var ROLE_WORD = { hq: "HQ", lab: "Lab", factory: "Factory" };
 
@@ -73,11 +73,13 @@
       sel.appendChild(o);
     }
     if (choices.length) {
+      var wantRole = state.role;
+      if (wantRole === undefined && opts.initialRole !== null && opts.initialRole !== undefined) wantRole = opts.initialRole;
       var hasSavedRole = false;
       for (var j = 0; j < choices.length; j++) {
-        if (choices[j].role === state.role) { hasSavedRole = true; break; }
+        if (choices[j].role === wantRole) { hasSavedRole = true; break; }
       }
-      if (hasSavedRole) sel.value = state.role;
+      if (hasSavedRole) sel.value = wantRole;
       else sel.value = choices[0].role;
     } else {
       sel.disabled = true;
@@ -138,7 +140,7 @@
       var sp = el("span");
       sp.appendChild(el("b", "", "Delivered"));
       var dur = typeof HP.fmtMs === "function" ? HP.fmtMs(res.ms) : "";
-      sp.appendChild(document.createTextNode(" · went through " + target.first + "'s queue in " + dur + " (measured) · saved as message "));
+      sp.appendChild(document.createTextNode(" · saved as a done message for " + target.first + " in " + dur + " (measured) · message "));
       sp.appendChild(el("span", "mono", res.id || ""));
       if (typeof totalMsgs === "number") {
         var unit = totalMsgs === 1 ? "message" : "messages";
@@ -242,24 +244,43 @@
     sendBtn.addEventListener("click", submit);
     cancelBtn.addEventListener("click", onCancel);
     host.appendChild(box);
-
     var hadInitial = !!state.initialFocus;
     state.initialFocus = false;
-    if (state.focus === "to" && sel.focus) {
+    var restoreFocus = state.focus;
+    var selStart = state.selStart;
+    var selEnd = state.selEnd;
+    if (!opts.state && opts.focusRestore) {
+      restoreFocus = opts.focusRestore.active || null;
+      selStart = opts.focusRestore.start;
+      selEnd = opts.focusRestore.end;
+    }
+    if (restoreFocus === "to" && sel.focus) {
       sel.focus();
-    } else if (state.focus === "cancel" && cancelBtn.focus) {
+    } else if (restoreFocus === "cancel" && cancelBtn.focus) {
       cancelBtn.focus();
-    } else if (state.focus === "submit" && !sendBtn.disabled && sendBtn.focus) {
+    } else if (restoreFocus === "submit" && !sendBtn.disabled && sendBtn.focus) {
       sendBtn.focus();
-    } else if (state.focus === "msg" && inp.focus) {
+    } else if (restoreFocus === "msg" && inp.focus) {
       inp.focus();
-      if (typeof state.selStart === "number" && typeof state.selEnd === "number" && typeof inp.setSelectionRange === "function") {
-        try { inp.setSelectionRange(state.selStart, state.selEnd); } catch (e) {}
+      if (typeof selStart === "number" && typeof selEnd === "number" && typeof inp.setSelectionRange === "function") {
+        try { inp.setSelectionRange(selStart, selEnd); } catch (e) {}
       }
       if (hadInitial && typeof setTimeout === "function") {
         setTimeout(function () { if (inp.focus) inp.focus(); }, 0);
       }
     }
+    box._hpDraft = function () {
+      var active = null;
+      if (document.activeElement === inp) active = "msg";
+      else if (document.activeElement === sel) active = "to";
+      return {
+        text: inp.value,
+        role: sel.value,
+        active: active,
+        start: typeof inp.selectionStart === "number" ? inp.selectionStart : null,
+        end: typeof inp.selectionEnd === "number" ? inp.selectionEnd : null
+      };
+    };
     return box;
   }
 

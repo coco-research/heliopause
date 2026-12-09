@@ -275,11 +275,13 @@
     render: function (root, ctx) {
       var stoppedAt = null;
       var last = null;
+      var appDir = "";
       var drawn = "";
       var sheet = false;
       var dirty = false;
       var composerOpen = false;
       var composerState = null;
+      var composerBox = null;
       var lastSentId = "";
       var legacyDismissed = false;
       var untrap = null;
@@ -289,6 +291,7 @@
       function stop() {
         dead = true;
         if (composerState) composerState.live = null;
+        composerBox = null;
         if (timer) clearInterval(timer);
         timer = null;
         if (untrap) untrap();
@@ -386,6 +389,7 @@
 
       function openComposer() {
         composerOpen = true;
+        composerBox = null;
         composerState = {
           sending: false,
           delivered: null,
@@ -426,7 +430,21 @@
 
       function draw(data, downAt) {
         if (dead) return;
-        captureComposerFocus();
+        if (composerOpen && composerState && composerState.live && composerBox && typeof composerBox._hpDraft === "function") {
+          var draft = composerBox._hpDraft();
+          composerState.text = draft.text;
+          composerState.role = draft.role;
+          if (draft.active) {
+            composerState.focus = draft.active;
+            composerState.selStart = draft.start;
+            composerState.selEnd = draft.end;
+          } else {
+            captureComposerFocus();
+          }
+        } else {
+          captureComposerFocus();
+        }
+        composerBox = null;
         drawn = viewKey(data, downAt);
         while (root.firstChild) root.removeChild(root.firstChild);
         var rolesState = HP.rolesState || {};
@@ -487,6 +505,7 @@
         ctx.api("/api/now").then(function (data) {
           if (dead) return;
           var next = data || {};
+          if (next.app_dir) appDir = String(next.app_dir);
           // A good fetch always ends a stop, even when nothing else changed.
           var wasDown = stoppedAt;
           stoppedAt = null;
@@ -555,20 +574,26 @@
       }
 
       function banner(time) {
+        var dir = appDir || "~/Heliopause";
         var port = "";
         if (last && typeof last.port === "number" && last.port > 0) port = String(last.port);
         else if (typeof location !== "undefined" && location && location.port) port = String(location.port);
-        var up = "heliopause up";
-        if (port && port !== "4300") up += " --port " + port;
-        if (last && typeof last.lab === "string" && last.lab) up += " --lab " + shellQuote(last.lab);
+        var cmd = "python3 -B -m atlas up";
+        if (port && port !== "4300") cmd += " --port " + port;
+        if (last && typeof last.lab === "string" && last.lab) cmd += " --lab " + shellQuote(last.lab);
+        var up = "cd " + dir + " && " + cmd;
         var host = "127.0.0.1:" + (port || "4300");
         var down = el("div", "down");
         down.setAttribute("role", "alert");
         var lead = el("p");
         lead.textContent = "This page stopped updating. Start it again:";
         var chip = el("code", "cmd");
+        var cd = el("span");
+        cd.textContent = "cd " + dir + " &&";
         var run = el("span");
-        run.textContent = up;
+        run.textContent = cmd;
+        chip.appendChild(cd);
+        chip.appendChild(document.createTextNode(" "));
         chip.appendChild(run);
         var copy = el("button", "btn btn-sm");
         copy.type = "button";
@@ -1006,12 +1031,13 @@
         }
         sec.appendChild(head);
         if (composerOpen && HP.composer && typeof HP.composer.mount === "function") {
-          HP.composer.mount(sec, {
+          composerBox = HP.composer.mount(sec, {
             api: ctx.api,
             rolesState: HP.rolesState || {},
             state: composerState,
             onCancel: function () {
               composerOpen = false;
+              composerBox = null;
               if (composerState) {
                 composerState.cancelled = true;
                 composerState.live = null;

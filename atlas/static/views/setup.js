@@ -456,7 +456,7 @@
     var psp = el("span");
     psp.appendChild(text("b", "", "Self-test passed"));
     var dur = window.HP && typeof window.HP.fmtMs === "function" ? window.HP.fmtMs(check.ms) : "";
-    psp.appendChild(document.createTextNode(" · went through " + check.member + "'s queue in " + dur + " (measured)"));
+    psp.appendChild(document.createTextNode(" · wrote, read back and removed a check file in " + check.member + "'s inbox in " + dur + " (measured)"));
     proof.appendChild(psp);
     root.appendChild(proof);
     if (hasCounts) {

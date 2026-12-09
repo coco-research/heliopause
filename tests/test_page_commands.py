@@ -19,7 +19,7 @@ from atlas.roles import new_message, send
 ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / "tests" / "fixtures" / "copy" / "install-commands.md"
 NOW = ROOT / "atlas" / "static" / "views" / "now.js"
-BARE = re.compile(r"\bheliopause (report|doctor|approve)\b")
+BARE = re.compile(r"\bheliopause (up|report|doctor|approve)\b")
 _INSTALL = (
     "cd ~/Heliopause && python3 -B -m atlas up",
     "cd ~/Heliopause && python3 -B -m atlas doctor",
@@ -289,6 +289,7 @@ def test_no_bare_heliopause_command() -> None:
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_offline_banner_copies_the_shown_up_line() -> None:
+    up = _lines()[0]
     proc = subprocess.run(
         ["node", "-e", _BANNER, str(NOW)],
         capture_output=True, text=True, timeout=30,
@@ -296,10 +297,14 @@ def test_offline_banner_copies_the_shown_up_line() -> None:
     assert proc.returncode == 0, proc.stderr + proc.stdout
     out = json.loads(proc.stdout)
     home = out["home"]
-    assert home["chip"] == "heliopause up"
+    assert home["chip"] == up
     assert home["clipboard"] == home["chip"]
     assert home["label"] == "Copied"
-    assert home["parts"] == [{"tag": "span", "text": "heliopause up"}]
+    assert home["parts"] == [
+        {"tag": "span", "text": "cd ~/Heliopause &&"},
+        {"tag": "#text", "text": " "},
+        {"tag": "span", "text": "python3 -B -m atlas up"},
+    ]
     assert "Heliopause stopped at" in home["text"]
     assert "This page stopped updating. Start it again:" in home["text"]
     assert "Could not reach Heliopause on 127.0.0.1:" in home["text"]
@@ -308,8 +313,9 @@ def test_offline_banner_copies_the_shown_up_line() -> None:
     assert "after it starts" not in home["text"]
     assert "doctor" not in home["text"]
     assert "Type:" not in home["text"]
+    opt_up = "cd /opt/hp && python3 -B -m atlas up"
     opt = out["opt"]
-    assert opt["chip"] == "heliopause up"
+    assert opt["chip"] == opt_up
     assert opt["clipboard"] == opt["chip"]
     assert "doctor" not in opt["text"]
     assert "Type:" not in opt["text"]
@@ -375,12 +381,12 @@ def test_offline_banner_keeps_non_default_port_and_lab() -> None:
     proc = subprocess.run(["node", "-e", _BANNER, str(NOW)], capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr + proc.stdout
     out = json.loads(proc.stdout)
-    assert out["custom"]["chip"] == "heliopause up --port 4311 --lab X"
-    assert out["custom"]["clipboard"] == "heliopause up --port 4311 --lab X"
+    assert out["custom"]["chip"] == "cd ~/Heliopause && python3 -B -m atlas up --port 4311 --lab X"
+    assert out["custom"]["clipboard"] == out["custom"]["chip"]
     assert "127.0.0.1:4311" in out["custom"]["text"]
-    assert out["spaced"]["chip"] == "heliopause up --port 4311 --lab '/tmp/my lab'"
+    assert out["spaced"]["chip"] == "cd ~/Heliopause && python3 -B -m atlas up --port 4311 --lab '/tmp/my lab'"
     assert out["spaced"]["clipboard"] == out["spaced"]["chip"]
-    assert out["onlyLab"]["chip"] == "heliopause up --lab X"
+    assert out["onlyLab"]["chip"] == "cd ~/Heliopause && python3 -B -m atlas up --lab X"
 
 
 def test_screens_now_and_live_server_expose_non_default_port_and_lab(tmp_path: Path) -> None:
