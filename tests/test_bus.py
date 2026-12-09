@@ -180,3 +180,10 @@ def test_main_dispatches_bus(tmp_path):
     with pytest.raises(SystemExit) as exc:
         main(["bus", "check", "--lab", str(lab)])
     assert exc.value.code == 0
+
+
+def test_check_templates_set_umask_077():
+    for name in ("bus-check", "lab-ops-check"):
+        text = (_TEMPLATE / "solo" / "bin" / name).read_text(encoding="utf-8")
+        lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
+        assert "umask 077" in lines[:3], f"{name} must set umask 077 near the top"
