@@ -120,7 +120,7 @@ def test_public_tree_drops_private_workflows() -> None:
 
 
 def test_public_tree_ships_connect() -> None:
-    # connect.py ships from 0.7.3: plugin install --host cursor uses it behind a yes-gate, and plugin uninstall --host cursor undoes it (ask-0461's condition).
+    # connect.py ships from 0.7.3: plugin install --host cursor uses it behind a yes-gate, and plugin uninstall --host cursor undoes it.
     drops, _ = _exclude((ROOT / ".public-exclude").read_text(encoding="utf-8"))
     assert "atlas/connect.py" not in drops
     assert "tests/test_connect.py" not in drops

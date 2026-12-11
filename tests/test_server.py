@@ -133,7 +133,7 @@ def test_signal_asset(httpd, path, content_type, rel):
     assert status == 200
     assert dict(headers)["Content-Type"] == content_type
     assert body == (SIGNAL / rel).read_bytes()
-    assert b"Boss" not in body  # roles only in shipped assets (CTO review)
+    assert b"Boss" not in body  # role labels only in shipped assets
     assert _cors(headers) == []
 
 
