@@ -486,7 +486,7 @@ def test_hq_visible_fails_closed_when_lookup_raises(tmp_path, monkeypatch):
 
 def test_hq_filter_source_has_no_personal_names():
     # Names to keep out come from the environment, never this file (see test_page_ships_no_private_words).
-    # CI has none, so it SKIPS; the Atlas Brain runs it locally with ATLAS_PRIVATE_WORDS set before merge.
+    # Runs only when ATLAS_PRIVATE_WORDS is set in the environment; otherwise it skips.
     words = [w.strip().lower() for w in os.environ.get("ATLAS_PRIVATE_WORDS", "").split(",") if w.strip()]
     if not words:
         pytest.skip("ATLAS_PRIVATE_WORDS is not set")
