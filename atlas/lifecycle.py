@@ -11,6 +11,48 @@ _NEED = 200 * 1024 * 1024
 _SAMPLE_CLEANUP_PATHS: list[Path] = []
 _SKIP_SAMPLE_CLEANUP = False
 _ORIG_EXEC: tuple[list[str], str | None] | None = None
+_TIGHTEN_MARKER = ".atlas/modes-tightened"
+_TIGHTEN_ROOT_FILES = (
+    "atlas.json",
+    "CLAUDE.md",
+    "START-HERE.md",
+    "BUS.md",
+    "board.md",
+    "feed.md",
+    "AGENTS-snippet.md",
+    "claude-hooks.json",
+)
+_TIGHTEN_DIRS = (
+    ("bin", 0o700),
+    (".atlas", 0o600),
+    (".heliopause", 0o600),
+    ("inbox", 0o600),
+    ("outbox", 0o600),
+    ("done", 0o600),
+    ("queue", 0o600),
+    ("nodes", 0o600),
+    ("decisions", 0o600),
+    ("briefs", 0o600),
+    ("backups", 0o600),
+    ("logs", 0o600),
+)
+
+
+def tighten_old_lab(lab: Path) -> bool:
+    """Tighten Heliopause-created paths in an existing lab once to owner-only modes (0600/0700)."""
+    try:
+        st = labfs.lstat(lab, _TIGHTEN_MARKER)
+        if st is not None and stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+            return False
+    except labfs.Refused:
+        return labfs.tighten_lab(lab, _TIGHTEN_ROOT_FILES, _TIGHTEN_DIRS) > 0
+    changed = labfs.tighten_lab(lab, _TIGHTEN_ROOT_FILES, _TIGHTEN_DIRS)
+    if changed:
+        try:
+            labfs.write(lab, _TIGHTEN_MARKER, b"1\n", 0o600)
+        except OSError:
+            pass
+    return changed > 0
 
 
 def set_orig_exec(argv: list[str], atlas_lab: str | None) -> None:
@@ -184,6 +226,8 @@ def up(argv: list[str] | None = None) -> int:
     legacy_existing = not created and (
         (lab / ".atlas").exists() or paths.is_legacy_layout()["legacy"]
     )
+    if not created:
+        tighten_old_lab(lab)
     if not legacy_existing:
         try:
             echo_job(lab)
