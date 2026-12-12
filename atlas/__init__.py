@@ -1,6 +1,6 @@
 """Heliopause: a local view of your agents."""
 
-__version__ = "0.7.3"  # x-release-please-version
+__version__ = "1.0.0"  # x-release-please-version
 
 import sys
 
