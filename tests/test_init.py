@@ -31,7 +31,7 @@ def test_scripts_are_executable(tmp_path):
     init.run(["--yes", "--dir", str(lab)])
     for name in ("feed-append", "bus-ask"):
         p = lab / "bin" / name
-        assert p.is_file() and os.access(p, os.X_OK) and p.stat().st_mode & 0o777 == 0o755
+        assert p.is_file() and os.access(p, os.X_OK) and p.stat().st_mode & 0o777 == 0o700
 
 
 def test_second_run_refuses_and_changes_nothing(tmp_path):
