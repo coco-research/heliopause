@@ -4,6 +4,7 @@
 #   bus-ask --close <id>      move inbox/<id>.md to done/<id>.ask.md (the reply is done/<id>.md)
 # Env: LAB_ROOT (default ~/atlas-lab).
 set -u
+umask 077
 ROOT="${LAB_ROOT:-$HOME/atlas-lab}"
 die() { echo "bus-ask: $*" >&2; exit 2; }
 [[ -d "$ROOT/inbox" ]] || die "no inbox at $ROOT/inbox"

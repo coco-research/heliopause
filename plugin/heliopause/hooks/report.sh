@@ -1,5 +1,6 @@
 #!/bin/sh
 # Fail-soft. No network. A hook's output is fed back into the tool, so this prints nothing and exits 0.
+umask 077
 {
   runtime="$(dirname "$0")/runtime"
   # Only a file this user owns that nobody else can write, in a folder nobody else can write.

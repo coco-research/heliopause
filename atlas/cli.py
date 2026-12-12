@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode, urlparse, urlunparse
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from atlas import paths
@@ -30,17 +30,43 @@ def _age(ts: str | None) -> str:
     return _ago(delta) if minutes >= 60 else ("now" if minutes < 1 else f"{minutes}m")
 
 
-def _base() -> str:
-    # WHY: urlparse("localhost:4300") reads "localhost" as the scheme, so the host is None.
-    raw = os.environ.get("ATLAS_URL", "http://127.0.0.1:4300")
-    if "://" not in raw:
-        raw = "http://" + raw
-    return raw.rstrip("/")
+def _loopback_base(raw: str) -> str | None:
+    """Validate a loopback base URL and map localhost to 127.0.0.1 before any lookup, or return None."""
+    # WHY: urlparse("localhost:4300") reads "localhost" as the scheme, so prepend http:// when schemeless.
+    text = raw.strip()
+    if not text:
+        return None
+    if "://" not in text:
+        text = "http://" + text
+    parsed = urlparse(text)
+    if parsed.scheme not in ("http", "https"):
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    host = parsed.hostname
+    if host not in {"127.0.0.1", "::1", "localhost"}:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if host == "localhost":
+        netloc = f"127.0.0.1:{port}" if port is not None else "127.0.0.1"
+        parsed = parsed._replace(netloc=netloc)
+    return urlunparse(parsed).rstrip("/")
+
+
+def _base() -> str | None:
+    return _loopback_base(os.environ.get("ATLAS_URL", "http://127.0.0.1:4300"))
 
 
 def _get(base: str, path: str, **query: str) -> object:
-    url = f"{base}{path}" + (f"?{urlencode(query)}" if query else "")
-    with build_opener(ProxyHandler({})).open(url, timeout=10) as resp:  # loopback reads never go via a proxy
+    target = _loopback_base(base)
+    if target is None:
+        raise ValueError("loopback Heliopause URL required")
+    url = f"{target}{path}" + (f"?{urlencode(query)}" if query else "")
+    # Loopback reads never go via a proxy and never follow redirects.
+    with build_opener(ProxyHandler({}), _NoRedirect).open(url, timeout=10) as resp:
         return json.load(resp)
 
 
@@ -74,9 +100,12 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 def _send(base: str, path: str, payload: dict) -> object:
+    target = _loopback_base(base)
+    if target is None:
+        raise ValueError("loopback Heliopause URL required")
     # No Origin header: the server rejects any Origin as CSRF.
     req = Request(
-        f"{base}{path}",
+        f"{target}{path}",
         data=json.dumps(payload).encode("utf-8"),
         method="POST",
         headers={"Content-Type": "application/json", "X-Atlas-Token": _token()},
@@ -255,7 +284,7 @@ def main(argv: list[str] | None = None, prog: str = "heliopause") -> int:
         return 2
     base = _base()
     writes = {"post", "handoff", "claim", "done"}
-    if args.verb in writes and urlparse(base).hostname not in {"127.0.0.1", "localhost", "::1"}:
+    if base is None:
         print(f"atlas: {args.verb} only talks to a loopback Heliopause", file=sys.stderr)
         return 1
     node = getattr(args, "node", None)

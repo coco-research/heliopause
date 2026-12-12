@@ -1,5 +1,6 @@
 #!/bin/sh
-# Fail-soft. No network. The shim is optional; this script always exits 0.
+# Fail-soft. No network. Runs only from the owner-verified runtime file; this script always exits 0.
+umask 077
 # https://docs.x.ai/build/features/hooks — non-empty GROK_HOOK_EVENT is a Grok Build session.
 if [ -n "${GROK_HOOK_EVENT:-}" ]; then
   _gg_trim() {
@@ -52,30 +53,25 @@ if [ -n "${GROK_HOOK_EVENT:-}" ]; then
   fi
   exit 0
 fi
-shim="$HOME/.atlas/bin/atlas"
-if [ -e "$shim" ]; then
-  "$shim" hook session-start || true
-else
-  runtime="$(dirname "$0")/runtime"
-  # Only a file this user owns that nobody else can write, in a folder nobody else can write.
-  hooks_dir="$(dirname "$0")"
-  if [ -f "$runtime" ] && [ ! -L "$runtime" ] && [ -O "$runtime" ] \
-    && [ -z "$(find "$runtime" "$hooks_dir" -prune \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]; then
-    py=
-    root=
-    {
-      IFS= read -r py || true
-      IFS= read -r root || true
-    } < "$runtime"
-    case "$py$root" in *"
+runtime="$(dirname "$0")/runtime"
+# Only a file this user owns that nobody else can write, in a folder nobody else can write.
+hooks_dir="$(dirname "$0")"
+if [ -f "$runtime" ] && [ ! -L "$runtime" ] && [ -O "$runtime" ] \
+  && [ -z "$(find "$runtime" "$hooks_dir" -prune \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]; then
+  py=
+  root=
+  {
+    IFS= read -r py || true
+    IFS= read -r root || true
+  } < "$runtime"
+  case "$py$root" in *"
 "*) py= ;; esac
-    case "$py" in /*) ;; *) py= ;; esac
-    case "$root" in /*) ;; *) root= ;; esac
-    if [ -n "$py" ] && [ -n "$root" ] && [ -f "$py" ] && [ -x "$py" ] && [ -f "$root/atlas/__main__.py" ]; then
-      # -I: ignore the session folder, PYTHONPATH and user site, so a repo with its own
-      # atlas/ or atlas.py can never run here. The Heliopause folder is put on the path by hand.
-      "$py" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from atlas.plugin import hook; raise SystemExit(hook(["session-start"]))' "$root" || true
-    fi
+  case "$py" in /*) ;; *) py= ;; esac
+  case "$root" in /*) ;; *) root= ;; esac
+  if [ -n "$py" ] && [ -n "$root" ] && [ -f "$py" ] && [ -x "$py" ] && [ -f "$root/atlas/__main__.py" ]; then
+    # -I: ignore the session folder, PYTHONPATH and user site, so a repo with its own
+    # atlas/ or atlas.py can never run here. The Heliopause folder is put on the path by hand.
+    "$py" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from atlas.plugin import hook; raise SystemExit(hook(["session-start"]))' "$root" || true
   fi
 fi
 exit 0

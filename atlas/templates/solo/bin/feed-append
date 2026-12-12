@@ -6,6 +6,7 @@
 # Headline: plain English, at most 60 characters, no ids/paths/hashes. Details are free text.
 # Env: LAB_ROOT (default ~/atlas-lab). Never put secrets in the arguments.
 set -u
+umask 077
 ROOT="${LAB_ROOT:-$HOME/atlas-lab}"
 SEP=' · '
 now=$(date '+%Y-%m-%d %H:%M')

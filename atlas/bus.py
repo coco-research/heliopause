@@ -80,7 +80,7 @@ def _ask(lab: Path, to: str, text: str, kind: str = "decision", priority: str = 
                 continue
             try:
                 # Temp file + link, new name only: never replaces an ask, never follows a link at inbox/ or the name.
-                labfs.write(lab, f"inbox/{ask_id}.md", header.replace("{id}", ask_id, 1).encode("utf-8"), 0o644, new_only=True)
+                labfs.write(lab, f"inbox/{ask_id}.md", header.replace("{id}", ask_id, 1).encode("utf-8"), 0o600, new_only=True)
             except FileExistsError:
                 continue
             print(lab / "inbox" / f"{ask_id}.md")
@@ -341,7 +341,7 @@ def _install(lab: Path) -> int:
     for src in copying:
         try:
             # New files only, created in place: a link at bin/ or bin/<name> is refused (labfs), never followed.
-            labfs.write(lab, f"bin/{src.name}", src.read_bytes(), 0o755, new_only=True)
+            labfs.write(lab, f"bin/{src.name}", src.read_bytes(), 0o700, new_only=True)
         except OSError as err:
             print(f"atlas bus: {src.name} not installed: {err}", file=sys.stderr)
             return 1

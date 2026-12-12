@@ -445,3 +445,115 @@ def test_version_flag_console_entries(capsys, monkeypatch, prog, flag):
     heliopause.main()
     captured = capsys.readouterr()
     assert captured.out == f"{__version__}\n" and captured.err == ""
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("state",),
+        ("problems",),
+        ("who", "api"),
+        ("brief", "--me", "vp"),
+        ("inbox", "--me", "vp"),
+        ("post", "working", "Hello", "details"),
+    ],
+)
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.com:4300",
+        "example.com:80",
+        "http://127.0.0.1.example:4300",
+        "127.0.0.1.example:4300",
+        "http://evil.localhost:4300",
+        "http://127.0.0.1@example.com:4300",
+        "file:///etc/passwd",
+    ],
+)
+def test_all_verbs_refuse_non_loopback_and_lookalike_without_dns(capsys, monkeypatch, argv, url):
+    dns_calls = []
+
+    def _no_dns(*args, **kwargs):
+        dns_calls.append(args)
+        raise AssertionError(f"DNS lookup attempted: {args}")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _no_dns)
+    monkeypatch.setenv("ATLAS_URL", url)
+    monkeypatch.setenv("ATLAS_TOKEN_FILE", "/no/such/atlas-token")
+    code, out, err = run(capsys, *argv)
+    assert code == 1 and out == ""
+    assert err == f"atlas: {argv[0]} only talks to a loopback Heliopause\n"
+    assert dns_calls == []
+
+
+def test_localhost_maps_to_127_0_0_1_before_lookup(capsys, tmp_path, monkeypatch):
+    board_for(tmp_path, [line(1, "VP", "working", "Existing")])
+    server = make_server(tmp_path, 0, watch=False)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    real_getaddrinfo = socket.getaddrinfo
+    seen_hosts = []
+
+    def _guard_dns(host, *args, **kwargs):
+        seen_hosts.append(host)
+        if isinstance(host, str) and host.lower() == "localhost":
+            raise AssertionError("localhost must map to 127.0.0.1 before lookup")
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    try:
+        port = server.server_address[1]
+        monkeypatch.setattr(socket, "getaddrinfo", _guard_dns)
+        monkeypatch.setenv("ATLAS_URL", f"http://localhost:{port}")
+        monkeypatch.setenv("ATLAS_TOKEN_FILE", str(tmp_path / ".atlas" / "token"))
+        code, out, err = run(capsys, "state", "owner")
+        assert code == 0 and err == "" and "label: Owner" in out
+        code, out, err = run(capsys, "post", "working", "Hello local", "details")
+        assert code == 0 and err == ""
+        assert seen_hosts and all(h == "127.0.0.1" for h in seen_hosts)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_read_does_not_follow_redirect(capsys, monkeypatch):
+    hits = []
+
+    class Sink(BaseHTTPRequestHandler):
+        def handle_one_request(self):
+            super().handle_one_request()
+            hits.append(self.raw_requestline)
+
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, fmt, *args):
+            return
+
+    class Bounce(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{sink.server_address[1]}/stolen")
+            self.end_headers()
+
+        def log_message(self, fmt, *args):
+            return
+
+    sink = HTTPServer(("127.0.0.1", 0), Sink)
+    bounce = HTTPServer(("127.0.0.1", 0), Bounce)
+    threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in (sink, bounce)]
+    for thread in threads:
+        thread.start()
+    try:
+        monkeypatch.setenv("ATLAS_URL", f"http://127.0.0.1:{bounce.server_address[1]}")
+        code, out, err = run(capsys, "state")
+        assert code == 1 and out == "" and hits == []
+        assert "Traceback" not in err and "302" in err
+    finally:
+        sink.shutdown()
+        bounce.shutdown()
+        sink.server_close()
+        bounce.server_close()
+        for thread in threads:
+            thread.join(timeout=2)

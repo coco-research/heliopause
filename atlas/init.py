@@ -55,7 +55,7 @@ def wrapper_text(dest: Path) -> str:
 
 
 def _wrapper(dest: Path) -> bool:
-    return labfs.create(dest, "bin/atlas", wrapper_text(dest).encode("utf-8"), 0o755)
+    return labfs.create(dest, "bin/atlas", wrapper_text(dest).encode("utf-8"), 0o700)
 
 
 def ensure(dest: Path, owner: str = "Owner") -> list[Path]:
@@ -70,7 +70,7 @@ def ensure(dest: Path, owner: str = "Owner") -> list[Path]:
         if not item.is_file():
             continue
         rel = item.relative_to(_TEMPLATE)
-        mode = 0o755 if rel.parts[:1] == ("bin",) else 0o644
+        mode = 0o700 if rel.parts[:1] == ("bin",) else 0o600
         data = item.read_bytes()
         if rel.as_posix() == "board.md" and labfs.lstat(dest, "board.md") is None:
             # The first board line goes into the same write, so board.md never exists without it.
@@ -85,9 +85,9 @@ def ensure(dest: Path, owner: str = "Owner") -> list[Path]:
     # atlas.json carries the owner name: owner-only.
     if labfs.create(dest, "atlas.json", (json.dumps(atlas_document(owner), indent=2) + "\n").encode("utf-8"), 0o600):
         written.append(dest / "atlas.json")
-    if labfs.create(dest, "nodes/lead.md", b"Lead\nRole: lab\nOrchestrator chat: reads the board first, plans, delegates, and reports to the owner.\n", 0o644):
+    if labfs.create(dest, "nodes/lead.md", b"Lead\nRole: lab\nOrchestrator chat: reads the board first, plans, delegates, and reports to the owner.\n", 0o600):
         written.append(dest / "nodes" / "lead.md")
-    if labfs.create(dest, "nodes/worker.md", b"Worker\nRole: factory\nFactory worker: executes tasks dispatched from the queue and reports results.\n", 0o644):
+    if labfs.create(dest, "nodes/worker.md", b"Worker\nRole: factory\nFactory worker: executes tasks dispatched from the queue and reports results.\n", 0o600):
         written.append(dest / "nodes" / "worker.md")
     if _wrapper(dest):
         written.append(dest / "bin" / "atlas")
