@@ -76,13 +76,17 @@ def rel_to(root: Path, path: Path) -> str:
     raise Refused(str(path), f"outside {base}")
 
 
-def _open_dirs(base: str, parts: list[str], create: bool, shown: str, mode: int = 0o755, made: list | None = None) -> int:
+def _open_dirs(base: str, parts: list[str], create: bool, shown: str, mode: int = 0o700, made: list | None = None) -> int:
     """A descriptor for base/parts, each folder opened without following a link. Created folders get exactly mode."""
+    base_fresh = False
     if create and not os.path.isdir(base):
         # The root is the caller's own choice (the lab or HOME), so it is made as given.
-        os.makedirs(base, exist_ok=True)
+        os.makedirs(base, mode=mode, exist_ok=True)
+        base_fresh = True
     fd = os.open(base, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _CLOEXEC)
     try:
+        if base_fresh and not mode & 0o077:
+            os.fchmod(fd, mode)
         for i, part in enumerate(parts):
             fresh = False
             try:
@@ -275,7 +279,7 @@ def _create_direct(dfd: int, name: str, data: bytes, mode: int, shown: str) -> N
 def write(root: Path, rel: str | Path, data: bytes, mode: int | None = None, *, new_only: bool = False) -> str:
     """Write data at root/rel. Returns "created" or "replaced". Missing folders are made, never followed.
 
-    mode: for a new file, default 0644; for an existing one, its own mode is kept unless mode is given.
+    mode: for a new file, default 0600; for an existing one, its own mode is kept unless mode is given.
     new_only: an existing file raises FileExistsError instead of being replaced.
     Errors name the path. If removing the temp file fails after another error, that error is kept and the
     leftover is attached as err.atlas_leftovers [(path, cleanup error)].
@@ -302,7 +306,7 @@ def _write(base: str, parts: list[str], shown: str, data: bytes, mode: int | Non
             _check_file(st, shown)
             if new_only:
                 raise FileExistsError(errno.EEXIST, "already exists", shown)
-        final_mode = mode if mode is not None else (stat.S_IMODE(st.st_mode) if st is not None else 0o644)
+        final_mode = mode if mode is not None else (stat.S_IMODE(st.st_mode) if st is not None else 0o600)
         tmp = f".{name}.atlas-{secrets.token_hex(6)}"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC, 0o600, dir_fd=dfd)
         try:
@@ -354,7 +358,7 @@ def _write(base: str, parts: list[str], shown: str, data: bytes, mode: int | Non
             os.close(dfd)
 
 
-def create(root: Path, rel: str | Path, data: bytes, mode: int = 0o644) -> bool:
+def create(root: Path, rel: str | Path, data: bytes, mode: int = 0o600) -> bool:
     """Create root/rel only if nothing is there, a symlink included (never followed). False if anything was there."""
     if lstat(root, rel) is not None:
         return False
@@ -435,7 +439,7 @@ def append(root: Path, rel: str | Path, data: bytes, mode: int = 0o600, *, make_
         os.close(fd)
 
 
-def open_dir(root: Path, rel: str | Path | None = None, *, create: bool = False, mode: int = 0o755) -> int:
+def open_dir(root: Path, rel: str | Path | None = None, *, create: bool = False, mode: int = 0o700) -> int:
     """A descriptor for the folder root/rel (root itself when rel is None), opened without following links."""
     base = real_root(root)
     parts = parts_of(rel) if rel is not None else []
@@ -857,7 +861,7 @@ def listdir(root: Path, rel: str | Path | None = None) -> list[str] | None:
         os.close(fd)
 
 
-def makedirs(root: Path, rel: str | Path, mode: int = 0o755) -> list[str]:
+def makedirs(root: Path, rel: str | Path, mode: int = 0o700) -> list[str]:
     """Make root/rel and any missing folder on the way (each new one exactly mode); a symlink at any level is refused.
 
     Returns the relative paths of the folders it created, outermost first.

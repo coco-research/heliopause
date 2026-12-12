@@ -101,7 +101,7 @@ def _stamp(lab: Path) -> str:
 
 def _board(lab: Path, line: str) -> None:
     # labfs: a board.md that is a symlink or hard link (planted by an agent) is refused, never appended through.
-    labfs.append(lab, "board.md", (line + "\n").encode("utf-8"), 0o644, make_dirs=False)
+    labfs.append(lab, "board.md", (line + "\n").encode("utf-8"), 0o600, make_dirs=False)
 
 def board_line(lab: Path, text: str) -> None:
     """Append "<stamp> · text" to DIR/board.md (one line, at most 4000 characters)."""
