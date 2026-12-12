@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+APP_JS = ROOT / "atlas" / "static" / "app.js"
 COMPOSER_JS = ROOT / "atlas" / "static" / "views" / "composer.js"
 NOW_JS = ROOT / "atlas" / "static" / "views" / "now.js"
 
@@ -86,8 +87,9 @@ var sb = {
 };
 sb.window = sb;
 vm.createContext(sb);
-vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), sb, { filename: "composer.js" });
-vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), sb, { filename: "now.js" });
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), sb, { filename: "app.js" });
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), sb, { filename: "composer.js" });
+vm.runInContext(fs.readFileSync(process.argv[3], "utf8"), sb, { filename: "now.js" });
 
 function flush() { return new Promise(function (r) { setImmediate(r); }); }
 
@@ -137,7 +139,7 @@ var ctx = {
   var afterSendText = root.textContent;
 
   // Simulate the user typing a second message and picking another role while the delivered result shows.
-  var mode = process.argv[3] || "basic";
+  var mode = process.argv[4] || "basic";
   var typed = "second message in progress";
   if (mode === "typing") {
     var selBefore = byId(root, "hp-compose-to");
@@ -180,7 +182,7 @@ def _run_harness(mode: str = "basic") -> dict:
     if not node:
         pytest.skip("node not installed")
     res = subprocess.run(
-        [node, "-e", _HARNESS, str(COMPOSER_JS), str(NOW_JS), mode],
+        [node, "-e", _HARNESS, str(APP_JS), str(COMPOSER_JS), str(NOW_JS), mode],
         capture_output=True,
         text=True,
         timeout=15,

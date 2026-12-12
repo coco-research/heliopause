@@ -127,8 +127,8 @@ vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), sandbox, { filename: "
 function flush() {
   return new Promise(function (resolve) { setImmediate(resolve); });
 }
-function payload(dir) {
-  return {
+function payload(dir, port, lab) {
+  var p = {
     app_dir: dir,
     generated: "2026-10-22T14:24:00Z",
     sentence: "",
@@ -138,6 +138,9 @@ function payload(dir) {
     moving: [],
     github: false
   };
+  if (port !== undefined && port !== null) p.port = port;
+  if (lab !== undefined && lab !== null) p.lab = lab;
+  return p;
 }
 function copyButton(root) {
   var all = walk(root, []);
@@ -166,7 +169,7 @@ function setClipboard(mode) {
   }
   sandbox.navigator.clipboard = { writeText: clipOk };
 }
-async function bannerFor(dir, mode) {
+async function bannerFor(dir, mode, port, lab) {
   var step = 0;
   var root = new Node("div");
   written = [];
@@ -175,7 +178,7 @@ async function bannerFor(dir, mode) {
   sandbox.HP.views.now.render(root, {
     api: function () {
       step += 1;
-      if (step === 1) return Promise.resolve(payload(dir));
+      if (step === 1) return Promise.resolve(payload(dir, port, lab));
       return Promise.reject(new Error("down"));
     }
   });
@@ -207,7 +210,13 @@ async function bannerFor(dir, mode) {
   var opt = await bannerFor("/opt/hp", "ok");
   var missing = await bannerFor("~/Heliopause", "missing");
   var rejected = await bannerFor("/opt/hp", "reject");
-  process.stdout.write(JSON.stringify({ home: home, opt: opt, missing: missing, rejected: rejected }));
+  var custom = await bannerFor("~/Heliopause", "ok", 4311, "X");
+  var spaced = await bannerFor("~/Heliopause", "ok", 4311, "/tmp/my lab");
+  var onlyLab = await bannerFor("~/Heliopause", "ok", 4300, "X");
+  process.stdout.write(JSON.stringify({
+    home: home, opt: opt, missing: missing, rejected: rejected,
+    custom: custom, spaced: spaced, onlyLab: onlyLab
+  }));
 })().catch(function (err) {
   console.error(err && err.stack ? err.stack : err);
   process.exit(1);
@@ -365,3 +374,59 @@ def test_report_command_marks_the_job_done(tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stderr
     saved = json.loads((lab / ".heliopause" / "inbox" / "factory" / f"{job['id']}.json").read_text(encoding="utf-8"))
     assert saved["state"] == "done"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_offline_banner_keeps_non_default_port_and_lab() -> None:
+    proc = subprocess.run(["node", "-e", _BANNER, str(NOW)], capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+    out = json.loads(proc.stdout)
+    assert out["custom"]["chip"] == "cd ~/Heliopause && python3 -B -m atlas up --port 4311 --lab X"
+    assert out["custom"]["clipboard"] == out["custom"]["chip"]
+    assert "127.0.0.1:4311" in out["custom"]["text"]
+    assert out["spaced"]["chip"] == "cd ~/Heliopause && python3 -B -m atlas up --port 4311 --lab '/tmp/my lab'"
+    assert out["spaced"]["clipboard"] == out["spaced"]["chip"]
+    assert out["onlyLab"]["chip"] == "cd ~/Heliopause && python3 -B -m atlas up --lab X"
+
+
+def test_screens_now_and_live_server_expose_non_default_port_and_lab(tmp_path: Path) -> None:
+    import os, socket, time, urllib.request
+    from atlas import init, screens
+
+    lab = tmp_path / "custom-lab"
+    init.ensure(lab)
+    plain = screens.now(lab)
+    assert "port" not in plain and "lab" not in plain
+    custom = screens.now(lab, port=4311, lab_arg="X")
+    assert custom["port"] == 4311 and custom["lab"] == "X"
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ATLAS_", "HELIOPAUSE_"))}
+    env.update(HOME=str(home), TMPDIR=str(tmp_path), PYTHONPATH=str(ROOT),
+               PYTHONDONTWRITEBYTECODE="1", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
+    proc = subprocess.Popen(
+        [sys.executable, "-B", "-m", "heliopause", "up", "--port", str(port), "--lab", str(lab)],
+        cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    )
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        deadline = time.monotonic() + 12.0
+        body = None
+        while time.monotonic() < deadline:
+            try:
+                with opener.open(f"http://127.0.0.1:{port}/api/now", timeout=1.0) as res:
+                    if res.status == 200:
+                        body = json.loads(res.read().decode("utf-8"))
+                        break
+            except Exception:
+                time.sleep(0.1)
+        assert body is not None, "server did not respond on /api/now"
+        assert body.get("port") == port
+        assert body.get("lab") == str(lab)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)

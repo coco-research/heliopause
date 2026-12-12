@@ -495,7 +495,7 @@ def _sentence(asks: int, failed: int, moving: int, messages_today: int, tools_co
     return "Nothing needs you."
 
 
-def now(lab, now: datetime | None = None) -> dict:
+def now(lab, now: datetime | None = None, *, port: int | None = None, lab_arg: str | None = None) -> dict:
     """GET /api/now. `now` freezes the clock for the lab's day and the 10 min rule."""
     root = Path(lab)
     clock = _clock(now)
@@ -513,7 +513,7 @@ def now(lab, now: datetime | None = None) -> dict:
     failed = sum(1 for msg in stored if msg.get("kind") == "job" and msg.get("state") == "failed")
     moving_jobs = sum(1 for msg in stored if msg.get("kind") == "job" and msg.get("state") in _OPEN)
     counts = _counts(root, stored, cards, zone, today)
-    return {
+    out = {
         "generated": _generated(clock),
         "sentence": _sentence(len(needs), failed, moving_jobs, counts["messages_today"], counts["tools_connected"]),
         "counts": counts,
@@ -523,6 +523,11 @@ def now(lab, now: datetime | None = None) -> dict:
         "moving": moving[:8],
         "github": github.enabled(root),
     }
+    if port is not None and port != 4300:
+        out["port"] = port
+    if isinstance(lab_arg, str) and lab_arg:
+        out["lab"] = lab_arg
+    return out
 
 
 _JOB_STATES = ("sent", "picked_up", "done", "failed")

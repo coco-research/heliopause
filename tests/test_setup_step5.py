@@ -11,14 +11,30 @@ from test_alerts import get
 from test_write import served
 
 ROOT = Path(__file__).resolve().parents[1]
+APP_JS = ROOT / "atlas" / "static" / "app.js"
 JS = ROOT / "atlas" / "static" / "views" / "setup.js"
 CSS = ROOT / "atlas" / "static" / "views" / "setup.css"
 NONE = "I didn't find anything to flag in Hooks & checks or Repo standard."
 HIDDEN = "HIDDEN-FINDING-LINE"
 
 _HARNESS = r"""
+const fs = require("fs");
+const vm = require("vm");
 global.window = global;
-const view = require(process.argv[1]);
+const appDocEl = { attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] || null; } };
+const appSb = {
+  window: null,
+  document: { documentElement: appDocEl, addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, getElementById() { return null; }, createElement() { return { style: {}, setAttribute() {}, appendChild() {}, addEventListener() {} }; }, createTextNode() { return {}; } },
+  location: { hash: "", port: "4300", protocol: "http:", host: "127.0.0.1:4300" },
+  localStorage: { getItem() { return null; }, setItem() {} },
+  matchMedia() { return { matches: false, addEventListener() {} }; },
+  addEventListener() {},
+  console, setTimeout, clearTimeout,
+};
+appSb.window = appSb;
+vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), appSb);
+global.HP = appSb.HP;
+const view = require(process.argv[2]);
 let innerHTMLSets = 0;
 function makeEl(tag) {
   const el = {
@@ -114,7 +130,7 @@ function anchor(root, label) {
   if (!node) throw new Error("no link " + label);
   return node;
 }
-function api(check, finding) {
+function api(check, finding, nowFn) {
   const calls = { check: 0, finding: 0 };
   const fn = function (path) {
     if (path === "/api/setup/tools") return Promise.resolve(ONE);
@@ -127,14 +143,16 @@ function api(check, finding) {
       calls.finding += 1;
       return typeof finding === "function" ? finding() : Promise.resolve(finding);
     }
-    if (path === "/api/now") return Promise.resolve({ counts: { messages_today: 1, jobs_done_today: 1 } });
+    if (path === "/api/now") {
+      return typeof nowFn === "function" ? nowFn() : Promise.resolve({ counts: { messages_today: 1, jobs_done_today: 1 } });
+    }
     return Promise.reject(new Error("unexpected " + path));
   };
   fn.calls = calls;
   return fn;
 }
-async function reach(check, finding) {
-  const fn = api(check, finding);
+async function reach(check, finding, nowFn) {
+  const fn = api(check, finding, nowFn);
   const root = makeEl("div");
   view.render(root, { api: fn });
   await click(button(root, "Find my tools"));
@@ -235,6 +253,23 @@ async function main() {
   if (para(down.root, "bad").textContent !== badLine) throw new Error("reject bad");
   if (down.root.textContent.indexOf(HIDDEN) >= 0) throw new Error("reject showed finding");
 
+  const noNow = await reach(
+    { ok: true, ms: 1, member: "Builder" },
+    { finding: null, none_line: NONE },
+    function () { return Promise.reject(new Error("HTTP 500")); }
+  );
+  if (h1(noNow.root) !== "You're set up.") throw new Error("noNow title");
+  if (para(noNow.root, "proof").textContent !== "●Self-test passed · wrote, read back and removed a check file in Builder's inbox in 1 ms (measured)") {
+    throw new Error("noNow proof");
+  }
+  if (find(noNow.root, function (el) { return el.tagName === "P" && el.className === "quiet"; })) {
+    throw new Error("count line shown when /api/now failed");
+  }
+  if (noNow.root.textContent.indexOf("messages today") >= 0 || noNow.root.textContent.indexOf("message today") >= 0) {
+    throw new Error("count text shown when /api/now failed");
+  }
+  if (anchor(noNow.root, "Open Now").attrs.href !== "#/now") throw new Error("noNow open now");
+
   if (innerHTMLSets !== 0) throw new Error("innerHTML " + innerHTMLSets);
   process.stdout.write("ok\n");
 }
@@ -273,9 +308,9 @@ def test_setup_js_has_no_queue_prompt():
 @pytest.mark.journey
 def test_setup_step5_view():
     """J1: first run reaches Ready with a passing check and the Now link."""
-    check = subprocess.run(["node", "--check", str(JS)], capture_output=True, text=True)
+    check = subprocess.run(["node", "--check", str(APP_JS), str(JS)], capture_output=True, text=True)
     assert check.returncode == 0, check.stderr
-    proc = subprocess.run(["node", "-e", _HARNESS, str(JS)], capture_output=True, text=True, timeout=20)
+    proc = subprocess.run(["node", "-e", _HARNESS, str(APP_JS), str(JS)], capture_output=True, text=True, timeout=20)
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "ok"
 
