@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import stat
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,7 +29,10 @@ _FIELDS = frozenset(_REQUIRED) | {"checks"}
 _ID = re.compile(r"\Am-[0-9a-f]{12}\Z")
 _TS = re.compile(r"\A(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z\Z")
 _SUMMARY_MAX = 200
-ECHO_SUMMARY = "Hello from Heliopause. Checking the round trip."
+ECHO_SUMMARY = "Hello from Heliopause. First-run check completed."
+_LEGACY_ECHO_SUMMARIES = ("Hello from Heliopause. Checking the round trip.",)
+_ECHO_MARKER = ".echo-done"
+_LEGACY_ECHO_FILE = "queue/done/echo-hello.md"
 
 
 def _is_id(value: object) -> bool:
@@ -255,6 +259,14 @@ def _read_json(path: Path) -> tuple[dict | None, bool]:
     return parsed, False
 
 
+def _send_locked(root: Path | str, msg: dict) -> None:
+    role = msg["to"]["role"]
+    name = f"{msg['id']}.json"
+    if (_inbox(root, role) / name).exists() or (_done(root, role) / name).exists():
+        return
+    labfs.write(root, _queue("inbox", role, name), _dump(msg), 0o600)
+
+
 def send(root: Path | str, msg: dict) -> None:
     """Validate ``msg`` and write it for its ``to.role``.
 
@@ -265,10 +277,7 @@ def send(root: Path | str, msg: dict) -> None:
         _refuse(errors)
     role = msg["to"]["role"]
     with _role_lock(root, role):
-        name = f"{msg['id']}.json"
-        if (_inbox(root, role) / name).exists() or (_done(root, role) / name).exists():
-            return
-        labfs.write(root, _queue("inbox", role, name), _dump(msg), 0o600)
+        _send_locked(root, msg)
 
 
 def _order_key(msg: dict) -> tuple[int, float]:
@@ -324,6 +333,15 @@ def take(root: Path | str, role: str, now: datetime | None = None, ttl_s: float 
         return out
 
 
+def _ack_locked(root: Path | str, role: str, id: str) -> None:
+    src = _inbox(root, role) / f"{id}.json"
+    if not src.is_file():
+        return
+    labfs.makedirs(root, f".heliopause/done/{role}")
+    labfs.rename(root, _queue("inbox", role, f"{id}.json"), _queue("done", role, f"{id}.json"), replace=True)
+    labfs.unlink(root, _queue("inbox", role, f"{id}.inflight"))
+
+
 def ack(root: Path | str, role: str, id: str) -> None:
     """Move ``id`` from the inbox to done and drop its lease.
 
@@ -336,19 +354,33 @@ def ack(root: Path | str, role: str, id: str) -> None:
     if not folder.is_dir():
         return
     with _role_lock(root, role):
-        src = folder / f"{id}.json"
-        if not src.is_file():
-            return
-        labfs.makedirs(root, f".heliopause/done/{role}")
-        labfs.rename(root, _queue("inbox", role, f"{id}.json"), _queue("done", role, f"{id}.json"), replace=True)
-        labfs.unlink(root, _queue("inbox", role, f"{id}.inflight"))
+        _ack_locked(root, role, id)
 
 
-def has_echo(root: Path | str, to_role: str = "factory", text: str = ECHO_SUMMARY) -> bool:
-    """True when ``to_role`` already holds an echo job with ``text`` in inbox or done (link-safe)."""
-    if to_role not in _ROLES:
-        return False
-    base = Path(root)
+def _is_plain_file(st: os.stat_result | None) -> bool:
+    return st is not None and stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+
+
+def _has_echo_locked(base: Path, to_role: str, text: str, *, write_marker: bool = False) -> bool:
+    default = text == ECHO_SUMMARY
+    marker_rel = _queue("done", to_role, _ECHO_MARKER)
+    if default:
+        marker_st = labfs.lstat(base, marker_rel)
+        if marker_st is not None:
+            if not _is_plain_file(marker_st):
+                raise labfs.Refused(str(base / marker_rel), "it is not a regular file")
+            return True
+        if to_role == "factory":
+            try:
+                legacy_st = labfs.lstat(base, _LEGACY_ECHO_FILE)
+            except labfs.Refused:
+                # Ignore a symlinked legacy queue folder; never follow links.
+                legacy_st = None
+            if _is_plain_file(legacy_st):
+                if write_marker:
+                    labfs.write(base, marker_rel, b"1\n", 0o600)
+                return True
+    summaries = (ECHO_SUMMARY, *_LEGACY_ECHO_SUMMARIES) if default else (text,)
     for area in ("inbox", "done"):
         rel_dir = f".heliopause/{area}/{to_role}"
         names = labfs.listdir(base, rel_dir)
@@ -370,12 +402,39 @@ def has_echo(root: Path | str, to_role: str = "factory", text: str = ECHO_SUMMAR
             if (
                 isinstance(msg, dict)
                 and msg.get("kind") == "job"
-                and msg.get("summary") == text
+                and msg.get("summary") in summaries
                 and msg.get("from") == {"role": "hq", "tool": "heliopause"}
                 and msg.get("to") == {"role": to_role}
             ):
+                if default and write_marker:
+                    labfs.write(base, marker_rel, b"1\n", 0o600)
                 return True
     return False
+
+
+def has_echo(root: Path | str, to_role: str = "factory", text: str = ECHO_SUMMARY) -> bool:
+    """True when ``to_role`` already holds an echo job with ``text`` in inbox or done (link-safe)."""
+    if to_role not in _ROLES:
+        return False
+    base = Path(root)
+    with _role_lock(base, to_role):
+        return _has_echo_locked(base, to_role, text, write_marker=False)
+
+
+def _echo_locked(base: Path, to_role: str, msg: dict) -> dict:
+    done_msg = {**msg, "state": "done"}
+    errors = validate(done_msg)
+    if errors:
+        _refuse(errors)
+    name = f"{done_msg['id']}.json"
+    inbox_hit = labfs.lstat(base, _queue("inbox", to_role, name)) is not None
+    done_hit = labfs.lstat(base, _queue("done", to_role, name)) is not None
+    if not (inbox_hit or done_hit):
+        labfs.makedirs(base, f".heliopause/done/{to_role}")
+        labfs.write(base, _queue("done", to_role, name), _dump(done_msg), 0o600)
+    if done_msg["summary"] == ECHO_SUMMARY:
+        labfs.write(base, _queue("done", to_role, _ECHO_MARKER), b"1\n", 0o600)
+    return done_msg
 
 
 def echo(root: Path | str, to_role: str, text: str, now: datetime | None = None) -> dict:
@@ -384,13 +443,24 @@ def echo(root: Path | str, to_role: str, text: str, now: datetime | None = None)
     errors = validate(msg)
     if errors:
         _refuse(errors)
-    with _role_lock(root, to_role):
-        name = f"{msg['id']}.json"
-        if (_inbox(root, to_role) / name).exists() or (_done(root, to_role) / name).exists():
-            return msg
-        labfs.makedirs(root, f".heliopause/done/{to_role}")
-        labfs.write(root, _queue("done", to_role, name), _dump(msg), 0o600)
-    return msg
+    base = Path(root)
+    with _role_lock(base, to_role):
+        return _echo_locked(base, to_role, msg)
+
+
+def echo_once(
+    root: Path | str, to_role: str = "factory", text: str = ECHO_SUMMARY, now: datetime | None = None
+) -> dict | None:
+    """Write one done-state echo job under the role lock unless an echo already exists."""
+    msg = {**new_message("hq", "heliopause", to_role, "job", text, repo=None, now=now), "state": "done"}
+    errors = validate(msg)
+    if errors:
+        _refuse(errors)
+    base = Path(root)
+    with _role_lock(base, to_role):
+        if _has_echo_locked(base, to_role, text, write_marker=True):
+            return None
+        return _echo_locked(base, to_role, msg)
 
 
 def _load(root: Path | str, role: str, msg_id: str) -> tuple[Path, dict]:
@@ -412,15 +482,19 @@ def _rewrite(root: Path | str, role: str, msg_id: str, msg: dict) -> None:
     labfs.write(root, _queue("inbox", role, f"{msg_id}.json"), _dump(msg), 0o600)
 
 
+def _set_state_locked(root: Path | str, role: str, id: str, state: str) -> None:
+    _, msg = _load(root, role, id)
+    updated = dict(msg)
+    updated["state"] = state
+    _rewrite(root, role, id, updated)
+
+
 def set_state(root: Path | str, role: str, id: str, state: str) -> None:
     """Set ``state`` on an inbox message and write it back if it still validates."""
     if role not in _ROLES or not _is_id(id):
         raise ValueError(f"unknown id: {id}")
     with _role_lock(root, role):
-        _, msg = _load(root, role, id)
-        updated = dict(msg)
-        updated["state"] = state
-        _rewrite(root, role, id, updated)
+        _set_state_locked(root, role, id, state)
 
 
 def set_check(root: Path | str, role: str, id: str, name: str, value: str) -> None:
