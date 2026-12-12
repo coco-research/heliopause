@@ -1,7 +1,7 @@
 /* Inline test-message composer and expired-key error state. */
 (function () {
   var HP = window.HP || (window.HP = {});
-  var DEFAULT_TEXT = "Hello from Now. Checking the local queue round trip.";
+  var DEFAULT_TEXT = "Hello from Now. This is a test message.";
   var ORDER = ["factory", "lab", "hq"];
   var ROLE_WORD = { hq: "HQ", lab: "Lab", factory: "Factory" };
 
@@ -56,6 +56,12 @@
       o.value = choices[i].role;
       sel.appendChild(o);
     }
+    sel.value = choices[0].role;
+    if (opts.initialRole != null) {
+      for (var j = 0; j < choices.length; j++) {
+        if (choices[j].role === opts.initialRole) { sel.value = opts.initialRole; break; }
+      }
+    }
     toLab.appendChild(sel);
 
     var msgLab = el("label");
@@ -109,7 +115,7 @@
       p.appendChild(m);
       var sp = el("span");
       sp.appendChild(el("b", "", "Delivered"));
-      sp.appendChild(document.createTextNode(" · went through " + target.first + "'s queue in " + fmtMs(res.ms) + " (measured) · saved as message "));
+      sp.appendChild(document.createTextNode(" · saved as a done message for " + target.first + " in " + fmtMs(res.ms) + " (measured) · message "));
       sp.appendChild(el("span", "mono", res.id || ""));
       if (typeof totalMsgs === "number") {
         sp.appendChild(document.createTextNode(" · Now shows " + totalMsgs + " " + (totalMsgs === 1 ? "message" : "messages") + " today"));
@@ -175,10 +181,29 @@
     sendBtn.addEventListener("click", submit);
     cancelBtn.addEventListener("click", onCancel);
     host.appendChild(box);
-    if (!opts.delivered && inp.focus) {
+    if (opts.focusRestore) {
+      var focusEl = opts.focusRestore.active === "to" ? sel : (opts.focusRestore.active === "msg" ? inp : null);
+      if (focusEl && focusEl.focus) {
+        focusEl.focus();
+        if (focusEl === inp && typeof inp.setSelectionRange === "function" &&
+            typeof opts.focusRestore.start === "number" && typeof opts.focusRestore.end === "number") {
+          try { inp.setSelectionRange(opts.focusRestore.start, opts.focusRestore.end); } catch (e) {}
+        }
+      }
+    } else if (!opts.delivered && inp.focus) {
       inp.focus();
       if (typeof setTimeout === "function") setTimeout(function () { if (inp.focus) inp.focus(); }, 0);
     }
+    box._hpDraft = function () {
+      var active = document.activeElement === inp ? "msg" : (document.activeElement === sel ? "to" : null);
+      return {
+        text: inp.value,
+        role: sel.value,
+        active: active,
+        start: typeof inp.selectionStart === "number" ? inp.selectionStart : null,
+        end: typeof inp.selectionEnd === "number" ? inp.selectionEnd : null
+      };
+    };
     return box;
   }
 

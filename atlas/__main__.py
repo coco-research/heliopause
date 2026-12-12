@@ -194,7 +194,8 @@ def _mode_post(handler, target: str) -> tuple[int, dict]:
             target_env["ATLAS_LAB"] = saved["atlas_lab"]
     lifecycle.skip_sample_cleanup()
     try:
-        labfs.remove_sample_dir(sample_dir)
+        if not sample_dir.is_symlink() and labfs.read(sample_dir, ".heliopause-sample", cap=64) is not None:
+            labfs.remove_sample_dir(sample_dir)
     except OSError:
         pass
     handler.server._pending_exec = (target_argv, target_env)
@@ -800,7 +801,10 @@ def main(argv: list[str] | None = None, prog: str = "heliopause") -> None:
             if drop is not None:
                 from atlas import labfs
 
-                labfs.remove_sample_dir(drop)
+                try:
+                    labfs.remove_sample_dir(drop)
+                except OSError as cleanup_err:
+                    print(f"atlas: sample cleanup skipped: {cleanup_err}", file=sys.stderr)
             raise
 
 

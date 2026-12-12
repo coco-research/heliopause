@@ -379,12 +379,18 @@ def has_echo(root: Path | str, to_role: str = "factory", text: str = ECHO_SUMMAR
 
 
 def echo(root: Path | str, to_role: str, text: str, now: datetime | None = None) -> dict:
-    """Send, mark done, and ack a real round-trip job message through labfs under the role lock."""
-    msg = new_message("hq", "heliopause", to_role, "job", text, repo=None, now=now)
-    send(root, msg)
-    set_state(root, to_role, msg["id"], "done")
-    ack(root, to_role, msg["id"])
-    return {**msg, "state": "done"}
+    """Validate and write a done-state test job directly into ``done/<to_role>/`` under one role lock."""
+    msg = {**new_message("hq", "heliopause", to_role, "job", text, repo=None, now=now), "state": "done"}
+    errors = validate(msg)
+    if errors:
+        _refuse(errors)
+    with _role_lock(root, to_role):
+        name = f"{msg['id']}.json"
+        if (_inbox(root, to_role) / name).exists() or (_done(root, to_role) / name).exists():
+            return msg
+        labfs.makedirs(root, f".heliopause/done/{to_role}")
+        labfs.write(root, _queue("done", to_role, name), _dump(msg), 0o600)
+    return msg
 
 
 def _load(root: Path | str, role: str, msg_id: str) -> tuple[Path, dict]:

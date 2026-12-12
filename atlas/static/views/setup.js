@@ -459,7 +459,7 @@
     proof.appendChild(dot);
     var psp = el("span");
     psp.appendChild(text("b", "", "Self-test passed"));
-    psp.appendChild(document.createTextNode(" · went through " + check.member + "'s queue in " + fmtMeasured(check.ms) + " (measured)"));
+    psp.appendChild(document.createTextNode(" · wrote, read back and removed a check file in " + check.member + "'s inbox in " + fmtMeasured(check.ms) + " (measured)"));
     proof.appendChild(psp);
     root.appendChild(proof);
     root.appendChild(text("p", "quiet", "Visible right away in Now: " + msgs + " " + (msgs === 1 ? "message" : "messages") + " today · " + done + " queue done"));

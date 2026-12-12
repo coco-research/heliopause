@@ -355,7 +355,7 @@ function fail(msg) {
     text = root.textContent;
     if (text.indexOf("Heliopause stopped at") < 0) fail("banner");
     if (text.indexOf("This page stopped updating. Start it again:") < 0) fail("fallback");
-    if (text.indexOf("heliopause up") < 0 || text.indexOf("doctor") >= 0) fail("commands");
+    if (text.indexOf("cd ~/Heliopause && python3 -B -m atlas up") < 0 || text.indexOf("doctor") >= 0) fail("commands");
     if (text.indexOf("Reports sent while it was stopped may not arrive.") < 0) fail("reports");
     if (liveNarrow.textContent.indexOf("Offline since ") !== 0) fail("offline " + liveNarrow.textContent);
     var privCount = privacy.length;
