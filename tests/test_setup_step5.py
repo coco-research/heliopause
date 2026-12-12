@@ -159,7 +159,7 @@ async function main() {
   const mark = find(root, function (el) { return el.className === "mark"; });
   if (!mark || mark.textContent !== "◇") throw new Error("diamond");
   if (find(root, function (el) { return el.className === "found-link"; })) throw new Error("hooks link");
-  if (para(root, "proof").textContent !== "●Self-test passed · went through Builder's queue in 1 ms (measured)") throw new Error("proof " + para(root, "proof").textContent);
+  if (para(root, "proof").textContent !== "●Self-test passed · wrote, read back and removed a check file in Builder's inbox in 1 ms (measured)") throw new Error("proof " + para(root, "proof").textContent);
   if (para(root, "quiet").textContent !== "Visible right away in Now: 1 message today · 1 queue done") throw new Error("quiet");
   if (anchor(root, "Open Now (1 message)").attrs.href !== "#/now") throw new Error("open now 1");
   assertNoLegacy(root);
@@ -170,7 +170,7 @@ async function main() {
   );
   if (para(roles.root, "flag").textContent !== "◇ A seat is empty.") throw new Error("roles line");
   if (find(roles.root, function (el) { return el.className === "found-link"; })) throw new Error("roles link");
-  if (para(roles.root, "proof").textContent !== "●Self-test passed · went through Builder's queue in 1.0 s (measured)") throw new Error("1000ms");
+  if (para(roles.root, "proof").textContent !== "●Self-test passed · wrote, read back and removed a check file in Builder's inbox in 1.0 s (measured)") throw new Error("1000ms");
 
   const repos = await reach(
     { ok: true, ms: 1001, member: "Builder" },
@@ -179,7 +179,7 @@ async function main() {
   if (para(repos.root, "lead").textContent !== "Here's one thing I found in your setup:") throw new Error("repos lead");
   if (para(repos.root, "flag").textContent !== "◇ One repo has no standard.") throw new Error("repos line");
   if (anchor(repos.root, "Open Repos").attrs.href !== "#/repos") throw new Error("repos href");
-  if (para(repos.root, "proof").textContent !== "●Self-test passed · went through Builder's queue in 1.0 s (measured)") throw new Error("1001ms");
+  if (para(repos.root, "proof").textContent !== "●Self-test passed · wrote, read back and removed a check file in Builder's inbox in 1.0 s (measured)") throw new Error("1001ms");
 
   const none = await reach(
     { ok: true, ms: 2000, member: "Builder" },
@@ -191,7 +191,7 @@ async function main() {
   if (find(none.root, function (el) { return el.className === "flag" || el.className === "mark"; })) {
     throw new Error("none has a mark");
   }
-  if (para(none.root, "proof").textContent !== "●Self-test passed · went through Builder's queue in 2.0 s (measured)") throw new Error("2000ms");
+  if (para(none.root, "proof").textContent !== "●Self-test passed · wrote, read back and removed a check file in Builder's inbox in 2.0 s (measured)") throw new Error("2000ms");
 
   const missed = await reach(
     { ok: true, ms: 1, member: "Builder" },
@@ -199,7 +199,7 @@ async function main() {
   );
   if (para(missed.root, "none").textContent !== NONE) throw new Error("failed fetch none");
   if (missed.root.textContent.indexOf("◇") >= 0) throw new Error("failed fetch shape");
-  if (para(missed.root, "proof").textContent !== "●Self-test passed · went through Builder's queue in 1 ms (measured)") {
+  if (para(missed.root, "proof").textContent !== "●Self-test passed · wrote, read back and removed a check file in Builder's inbox in 1 ms (measured)") {
     throw new Error("failed fetch still ok");
   }
 

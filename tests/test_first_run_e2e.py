@@ -163,7 +163,7 @@ def test_first_run_sample_message_setup_and_errors(tmp_path: Path):
             page.wait_for_function("() => document.activeElement && document.activeElement.id === 'hp-compose-msg'", timeout=3000)
             page.locator('[data-action="submit-test-message"]').click()
             ok = page.locator('.compose .result.ok[role="status"]'); ok.wait_for(timeout=5000)
-            assert "Delivered" in ok.inner_text() and "went through Builder's queue in" in ok.inner_text()
+            assert "Delivered" in ok.inner_text() and "saved as a done message for Builder in" in ok.inner_text()
             assert "4 messages today" in page.locator(".sub").inner_text() and "queue 2 done" in page.locator(".sub").inner_text()
             assert "You → Builder" in _flat(page.locator(".msg.new"))
             _check_and_shot(page, "message-sent")
@@ -246,7 +246,7 @@ def test_legacy_banner_and_offline_recovery(tmp_path: Path):
             # Stop server -> live poll shows offline alert -> restart + Retry recovers
             log["allow_errors"] = True; _stop_server(proc); proc = None
             down = page.locator('.down[role="alert"]'); down.wait_for(timeout=9000)
-            assert "heliopause up" in down.inner_text() and f"127.0.0.1:{port}" in down.inner_text()
+            assert "python3 -B -m atlas up" in down.inner_text() and f"127.0.0.1:{port}" in down.inner_text()
             _check_and_shot(page, "offline-recovery")
             proc = _start_server(home, tmpdir, port); log["allow_errors"] = False
             down.get_by_role("button", name="Retry").click()
