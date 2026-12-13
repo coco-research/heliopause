@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib.util, json, os, re, signal, socket, stat, subprocess, sys, threading, time
 from contextlib import contextmanager
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 import pytest
 
@@ -45,7 +45,7 @@ def _wait_mode(port: int, want: str, timeout: float = 10.0) -> dict:
             code, data = _req(port, "GET", "/api/roles"); last = (code, data)
             if code == 200 and data.get("mode") == want:
                 return data
-        except OSError:
+        except (OSError, HTTPException):
             pass
         time.sleep(0.1)
     raise AssertionError(f"mode {want!r} not reached on :{port}; last={last}")
@@ -255,3 +255,20 @@ def test_reexec_error_not_masked_by_cleanup_error(tmp_path: Path, monkeypatch) -
     with pytest.raises(OSError, match="exec failed"):
         main_mod.main(["--root", str(tmp_path), "--port", "0", "--no-ring"])
     assert cleanup_calls == [drop_dir]
+
+
+def test_wait_mode_retries_incomplete_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    from http.client import IncompleteRead
+
+    calls = 0
+
+    def _flaky_req(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise IncompleteRead(b"")
+        return 200, {"mode": "own"}
+
+    monkeypatch.setattr(sys.modules[__name__], "_req", _flaky_req)
+    assert _wait_mode(0, "own", timeout=2) == {"mode": "own"}
+    assert calls == 2
