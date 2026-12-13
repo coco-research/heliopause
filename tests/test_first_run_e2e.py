@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib, os, socket, subprocess, sys, time, urllib.request
+import hashlib, json, os, socket, subprocess, sys, time, urllib.request
 from pathlib import Path
 import pytest
 
@@ -253,6 +253,113 @@ def test_legacy_banner_and_offline_recovery(tmp_path: Path):
             page.wait_for_function("() => !document.querySelector('.down')", timeout=5000)
             assert "Live" in page.locator("#hp-live").inner_text()
             assert not (log["console"] or log["page"] or log["external"] or log["favicon"]), log
+            browser.close()
+    finally:
+        _stop_server(proc)
+
+
+@pytest.mark.journey
+def test_composer_holds_post_across_poll_redraw_and_renders_error_in_live_box(tmp_path: Path):
+    home, tmpdir = tmp_path / "home", tmp_path / "tmp"
+    home.mkdir(); tmpdir.mkdir()
+    port, proc = _free_port(), None
+    base = f"http://127.0.0.1:{port}/"
+    try:
+        proc = _start_server(home, tmpdir, port, extra_args=("--demo",))
+        with pw.sync_playwright() as p:
+            browser = _launch_browser(p)
+            page = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
+            log = _attach_guards(page)
+
+            held: list = []
+            now_mode = {"step": 0}
+
+            def on_post(route):
+                held.append(route)
+
+            def on_now(route):
+                resp = route.fetch()
+                if now_mode["step"] == 0:
+                    route.fulfill(response=resp)
+                    return
+                data = json.loads(resp.body())
+                if now_mode["step"] == 1:
+                    data["sentence"] = "Poll redraw during first held POST."
+                elif now_mode["step"] == 2:
+                    data["sentence"] = "Poll redraw during second held POST."
+                route.fulfill(
+                    status=resp.status,
+                    content_type="application/json",
+                    body=json.dumps(data),
+                )
+
+            page.route("**/api/test-message", on_post)
+            page.route("**/api/now", on_now)
+
+            page.goto(base, wait_until="networkidle")
+            page.locator('.modebar [data-action="open-test-composer"]').click()
+            page.locator("#hp-compose-msg").wait_for(timeout=3000)
+            page.wait_for_function("() => document.activeElement && document.activeElement.id === 'hp-compose-msg'", timeout=3000)
+
+            # Hold 1st POST in flight until a real poll redraw replaces the composer DOM node.
+            page.evaluate("() => { document.querySelector('.compose').__hpTag = 'box1'; }")
+            now_mode["step"] = 1
+            page.locator("#hp-compose-msg").press("Enter")
+            deadline = time.monotonic() + 5.0
+            while len(held) < 1 and time.monotonic() < deadline:
+                page.wait_for_timeout(50)
+            assert len(held) == 1
+            assert page.locator('[data-action="submit-test-message"]').is_disabled()
+
+            page.wait_for_function(
+                "() => { var h = document.querySelector('.ph h1'); var c = document.querySelector('.compose'); "
+                "return h && h.textContent === 'Poll redraw during first held POST.' && c && !c.__hpTag; }",
+                timeout=10000,
+            )
+            assert page.locator('[data-action="submit-test-message"]').is_disabled()
+            page.locator("#hp-compose-msg").press("Enter")
+            page.wait_for_timeout(150)
+            assert len(held) == 1, "Enter during held POST after redraw sent a duplicate POST"
+
+            held[0].continue_()
+            page.locator('.compose .result.ok[role="status"]').wait_for(timeout=5000)
+
+            # Hold 2nd POST after delivery, trigger another poll redraw, then fail it -> error on live box.
+            page.evaluate("() => { document.querySelector('.compose').__hpTag = 'box2'; }")
+            page.locator("#hp-compose-msg").fill("Second held message")
+            now_mode["step"] = 2
+            page.locator("#hp-compose-msg").press("Enter")
+            deadline = time.monotonic() + 5.0
+            while len(held) < 2 and time.monotonic() < deadline:
+                page.wait_for_timeout(50)
+            assert len(held) == 2
+            assert page.locator('[data-action="submit-test-message"]').is_disabled()
+
+            page.wait_for_function(
+                "() => { var h = document.querySelector('.ph h1'); var c = document.querySelector('.compose'); "
+                "return h && h.textContent === 'Poll redraw during second held POST.' && c && !c.__hpTag; }",
+                timeout=10000,
+            )
+            assert page.locator('[data-action="submit-test-message"]').is_disabled()
+            assert page.locator("#hp-compose-msg").input_value() == "Second held message"
+            page.locator("#hp-compose-msg").press("Enter")
+            page.wait_for_timeout(150)
+            assert len(held) == 2, "Enter during held 2nd POST after redraw sent a duplicate POST"
+
+            log["allow_errors"] = True
+            held[1].fulfill(
+                status=400,
+                content_type="application/json",
+                body=json.dumps({"error": "role has no nodes"}),
+            )
+            bad = page.locator('.compose .result.bad[role="alert"]')
+            bad.wait_for(timeout=5000)
+            bad_text = bad.inner_text()
+            assert "Not sent." in bad_text and "role has no nodes" in bad_text
+            assert not page.locator('[data-action="submit-test-message"]').is_disabled()
+            assert page.locator('[data-action="reload-page"]').count() == 0
+            assert not (log["page"] or log["external"] or log["favicon"]), log
+            page.unroute_all(behavior="ignoreErrors")
             browser.close()
     finally:
         _stop_server(proc)
