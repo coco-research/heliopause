@@ -80,6 +80,9 @@ def test_install_happy_path_and_idempotent(tmp_path: Path) -> None:
     assert "Installed. Nothing else on this Mac was changed." in first.stdout
     assert "Next: heliopause up" in first.stdout
     assert 'export PATH="$HOME/.local/bin:$PATH"' in first.stdout
+    combined = first.stdout + first.stderr
+    assert "detached HEAD" not in combined
+    assert "Note: switching to" not in combined
 
     # Nothing outside $HOME/.local was created.
     assert [p.name for p in home.iterdir()] == [".local"]
