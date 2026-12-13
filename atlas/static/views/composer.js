@@ -8,13 +8,8 @@
   function el(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
+    if (text !== null && text !== undefined) n.textContent = text;
     return n;
-  }
-
-  function fmtMs(ms) {
-    var v = typeof ms === "number" && isFinite(ms) && ms >= 0 ? ms : 0;
-    return v >= 100 ? (v / 1000).toFixed(1) + " s" : v + " ms";
   }
 
   function roleOptions(rolesState) {
@@ -32,8 +27,18 @@
       if (!labels.length) continue;
       opts.push({ role: role, first: labels[0], label: labels.join(", ") + " (" + ROLE_WORD[role] + ")" });
     }
-    if (!opts.length) opts.push({ role: "factory", first: "Builder", label: "Builder (Factory)" });
     return opts;
+  }
+
+  function errorDetail(err) {
+    var status = err && err.status;
+    var reason = "";
+    if (err && typeof err.reason === "string" && err.reason) reason = err.reason;
+    else if (err && typeof err.message === "string" && err.message) reason = err.message;
+    if (status === 403 && reason === "nonce") {
+      return { expired: true, text: "" };
+    }
+    return { expired: false, text: reason || "Could not send test message." };
   }
 
   function mount(host, opts) {
@@ -42,6 +47,17 @@
     var onCancel = opts.onCancel || function () {};
     var onDelivered = opts.onDelivered || function () {};
     var choices = roleOptions(rolesState);
+    var state = opts.state || {
+      sending: false,
+      delivered: opts.delivered || null,
+      error: null,
+      text: opts.initialText,
+      role: undefined,
+      focus: opts.delivered ? null : "msg",
+      initialFocus: !opts.delivered,
+      live: null
+    };
+    if (!opts.state && opts.delivered) state.delivered = opts.delivered;
 
     var box = el("div", "compose");
     var fields = el("div", "fields");
@@ -56,11 +72,17 @@
       o.value = choices[i].role;
       sel.appendChild(o);
     }
-    sel.value = choices[0].role;
-    if (opts.initialRole != null) {
+    if (choices.length) {
+      var wantRole = state.role;
+      if (wantRole === undefined && opts.initialRole !== null && opts.initialRole !== undefined) wantRole = opts.initialRole;
+      var hasSavedRole = false;
       for (var j = 0; j < choices.length; j++) {
-        if (choices[j].role === opts.initialRole) { sel.value = opts.initialRole; break; }
+        if (choices[j].role === wantRole) { hasSavedRole = true; break; }
       }
+      if (hasSavedRole) sel.value = wantRole;
+      else sel.value = choices[0].role;
+    } else {
+      sel.disabled = true;
     }
     toLab.appendChild(sel);
 
@@ -71,7 +93,8 @@
     inp.id = "hp-compose-msg";
     inp.type = "text";
     inp.setAttribute("maxlength", "200");
-    inp.value = opts.initialText != null ? opts.initialText : DEFAULT_TEXT;
+    if (state.text !== null && state.text !== undefined) inp.value = state.text;
+    else inp.value = DEFAULT_TEXT;
     msgLab.appendChild(inp);
 
     fields.appendChild(toLab);
@@ -83,6 +106,7 @@
     var sendBtn = el("button", "btn btn-accent", "Send test message");
     sendBtn.type = "button";
     sendBtn.setAttribute("data-action", "submit-test-message");
+    sendBtn.disabled = !!(state.sending || !choices.length);
     var cancelBtn = el("button", "btn", "Cancel");
     cancelBtn.type = "button";
     cancelBtn.setAttribute("data-action", "cancel-test-message");
@@ -103,7 +127,7 @@
 
     function currentTarget() {
       for (var k = 0; k < choices.length; k++) if (choices[k].role === sel.value) return choices[k];
-      return choices[0];
+      return choices[0] || null;
     }
 
     function showOk(res, target, totalMsgs) {
@@ -115,10 +139,12 @@
       p.appendChild(m);
       var sp = el("span");
       sp.appendChild(el("b", "", "Delivered"));
-      sp.appendChild(document.createTextNode(" · saved as a done message for " + target.first + " in " + fmtMs(res.ms) + " (measured) · message "));
+      var dur = typeof HP.fmtMs === "function" ? HP.fmtMs(res.ms) : "";
+      sp.appendChild(document.createTextNode(" · saved as a done message for " + target.first + " in " + dur + " (measured) · message "));
       sp.appendChild(el("span", "mono", res.id || ""));
       if (typeof totalMsgs === "number") {
-        sp.appendChild(document.createTextNode(" · Now shows " + totalMsgs + " " + (totalMsgs === 1 ? "message" : "messages") + " today"));
+        var unit = totalMsgs === 1 ? "message" : "messages";
+        sp.appendChild(document.createTextNode(" · Now shows " + totalMsgs + " " + unit + " today"));
       }
       p.appendChild(sp);
       feedback.appendChild(p);
@@ -133,9 +159,15 @@
       p.appendChild(m);
       var sp = el("span");
       sp.appendChild(el("b", "", "Not sent."));
-      sp.appendChild(document.createTextNode(" " + (expired
-        ? "This page's access key has expired. Reload the page and send it again. Nothing was written."
-        : (text || "Could not send test message."))));
+      var detail = "";
+      if (expired) {
+        detail = "This page's access key has expired. Reload the page and send it again. Nothing was written.";
+      } else if (text) {
+        detail = text;
+      } else {
+        detail = "Could not send test message.";
+      }
+      sp.appendChild(document.createTextNode(" " + detail));
       p.appendChild(sp);
       feedback.appendChild(p);
       if (expired) {
@@ -149,28 +181,59 @@
       }
     }
 
+    state.live = {
+      setSending: function (v) { sendBtn.disabled = !!(v || !choices.length); },
+      clearFeedback: function () { feedback.textContent = ""; },
+      showOk: function (res, target, totalMsgs) { showOk(res, target, totalMsgs); },
+      showError: function (expired, text) { showError(expired, text); }
+    };
+
     function submit() {
-      if (sendBtn.disabled) return;
+      if (state.sending || sendBtn.disabled || !choices.length) return;
       var text = inp.value;
+      state.text = text;
+      state.role = sel.value;
       if (!text.trim() || text.length > 200 || /[\r\n]/.test(text)) {
-        showError(false, "Enter 1 to 200 characters on one line.");
+        state.delivered = null;
+        state.error = { expired: false, text: "Enter 1 to 200 characters on one line." };
+        if (state.live) state.live.showError(state.error.expired, state.error.text);
         return;
       }
       var target = currentTarget();
-      sendBtn.disabled = true;
+      if (!target) return;
+      state.sending = true;
+      state.delivered = null;
+      state.error = null;
+      if (state.live) {
+        state.live.setSending(true);
+        state.live.clearFeedback();
+      }
       api("/api/test-message", { method: "POST", body: { to: target.role, text: text } }).then(function (res) {
-        sendBtn.disabled = false;
+        state.sending = false;
+        if (state.live) state.live.setSending(false);
         Promise.resolve(onDelivered(res, target)).then(function (totalMsgs) {
-          showOk(res, target, totalMsgs);
+          if (state.cancelled) return;
+          state.delivered = { res: res, target: target, totalMsgs: totalMsgs };
+          state.error = null;
+          if (state.live) state.live.showOk(res, target, totalMsgs);
         });
       }, function (err) {
-        sendBtn.disabled = false;
-        showError(err && err.status === 403, err && err.message);
+        state.sending = false;
+        if (state.cancelled) return;
+        state.delivered = null;
+        state.error = errorDetail(err);
+        if (state.live) {
+          state.live.setSending(false);
+          state.live.showError(state.error.expired, state.error.text);
+        }
       });
     }
 
-    if (opts.delivered) showOk(opts.delivered.res, opts.delivered.target, opts.delivered.totalMsgs);
-    inp.addEventListener("input", paintCount);
+    if (state.delivered) showOk(state.delivered.res, state.delivered.target, state.delivered.totalMsgs);
+    else if (state.error) showError(state.error.expired, state.error.text);
+
+    sel.addEventListener("change", function () { state.role = sel.value; });
+    inp.addEventListener("input", function () { state.text = inp.value; paintCount(); });
     inp.addEventListener("keydown", function (e) {
       if (e.key === "Enter") { if (e.preventDefault) e.preventDefault(); submit(); }
       else if (e.key === "Escape") { if (e.preventDefault) e.preventDefault(); onCancel(); }
@@ -181,21 +244,35 @@
     sendBtn.addEventListener("click", submit);
     cancelBtn.addEventListener("click", onCancel);
     host.appendChild(box);
-    if (opts.focusRestore) {
-      var focusEl = opts.focusRestore.active === "to" ? sel : (opts.focusRestore.active === "msg" ? inp : null);
-      if (focusEl && focusEl.focus) {
-        focusEl.focus();
-        if (focusEl === inp && typeof inp.setSelectionRange === "function" &&
-            typeof opts.focusRestore.start === "number" && typeof opts.focusRestore.end === "number") {
-          try { inp.setSelectionRange(opts.focusRestore.start, opts.focusRestore.end); } catch (e) {}
-        }
-      }
-    } else if (!opts.delivered && inp.focus) {
+    var hadInitial = !!state.initialFocus;
+    state.initialFocus = false;
+    var restoreFocus = state.focus;
+    var selStart = state.selStart;
+    var selEnd = state.selEnd;
+    if (!opts.state && opts.focusRestore) {
+      restoreFocus = opts.focusRestore.active || null;
+      selStart = opts.focusRestore.start;
+      selEnd = opts.focusRestore.end;
+    }
+    if (restoreFocus === "to" && sel.focus) {
+      sel.focus();
+    } else if (restoreFocus === "cancel" && cancelBtn.focus) {
+      cancelBtn.focus();
+    } else if (restoreFocus === "submit" && !sendBtn.disabled && sendBtn.focus) {
+      sendBtn.focus();
+    } else if (restoreFocus === "msg" && inp.focus) {
       inp.focus();
-      if (typeof setTimeout === "function") setTimeout(function () { if (inp.focus) inp.focus(); }, 0);
+      if (typeof selStart === "number" && typeof selEnd === "number" && typeof inp.setSelectionRange === "function") {
+        try { inp.setSelectionRange(selStart, selEnd); } catch (e) {}
+      }
+      if (hadInitial && typeof setTimeout === "function") {
+        setTimeout(function () { if (inp.focus) inp.focus(); }, 0);
+      }
     }
     box._hpDraft = function () {
-      var active = document.activeElement === inp ? "msg" : (document.activeElement === sel ? "to" : null);
+      var active = null;
+      if (document.activeElement === inp) active = "msg";
+      else if (document.activeElement === sel) active = "to";
       return {
         text: inp.value,
         role: sel.value,

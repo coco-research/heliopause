@@ -104,6 +104,12 @@
     return key;
   };
 
+  // One duration formatter shared by composer and setup.
+  HP.fmtMs = function (ms) {
+    var v = typeof ms === "number" && isFinite(ms) && ms >= 0 ? ms : 0;
+    return v >= 100 ? (v / 1000).toFixed(1) + " s" : v + " ms";
+  };
+
   function listenAddr() {
     var p = location.port;
     if (!p) p = location.protocol === "https:" ? "443" : "80";
@@ -141,9 +147,16 @@
       }
       return fetch(path, init).then(function (res) {
         if (!res.ok) {
-          var err = new Error("HTTP " + res.status);
-          err.status = res.status;
-          throw err;
+          var parse = typeof res.json === "function"
+            ? Promise.resolve(res.json()).catch(function () { return null; })
+            : Promise.resolve(null);
+          return parse.then(function (body) {
+            var reason = body && typeof body.error === "string" ? body.error : "";
+            var err = new Error(reason || ("HTTP " + res.status));
+            err.status = res.status;
+            if (reason) err.reason = reason;
+            throw err;
+          });
         }
         return res.json();
       });
