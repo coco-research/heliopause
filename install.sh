@@ -177,7 +177,7 @@ fi
 SHOWN_DEST=$(show_path "$DEST")
 if [ "$NEED_CLONE" -eq 1 ]; then
   mkdir -p "$PREFIX"
-  git clone --quiet --branch "$VERSION" --depth 1 -- "$SOURCE" "$DEST"
+  git -c advice.detachedHead=false clone --quiet --branch "$VERSION" --depth 1 -- "$SOURCE" "$DEST"
   printf 'Cloning %s into %s ok\n' "$VERSION" "$SHOWN_DEST"
   printf 'Checked out tag %s ok\n' "$VERSION"
 else
