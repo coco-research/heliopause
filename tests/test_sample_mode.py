@@ -269,3 +269,19 @@ def test_api_now_reports_mode_in_sample_and_own(tmp_path: Path) -> None:
         _wait_mode(port, "sample")
         code, now_sample = _req(port, "GET", "/api/now")
         assert code == 200 and now_sample.get("mode") == "sample"
+
+
+def test_orig_argv_for_keeps_start_route(monkeypatch) -> None:
+    import atlas.__main__ as main_mod
+
+    monkeypatch.setattr(sys, "argv", ["/x/atlas/__main__.py"])
+
+    monkeypatch.setattr(sys, "orig_argv", ["python3", "-B", "-m", "atlas", "up"])
+    clone_argv = main_mod._orig_argv_for(["up"])
+    assert clone_argv[1:3] == ["-B", "-m"]
+    assert clone_argv[3] == "atlas"
+
+    monkeypatch.setattr(sys, "orig_argv", ["python3", "-B", "-m", "heliopause", "up"])
+    launcher_argv = main_mod._orig_argv_for(["up"])
+    assert launcher_argv[1:3] == ["-B", "-m"]
+    assert launcher_argv[3] == "heliopause"

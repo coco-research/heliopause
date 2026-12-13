@@ -119,7 +119,7 @@ def _orig_argv_for(args_list: list[str]) -> list[str]:
     p0 = sys.argv[0] if sys.argv else ""
     if p0 and not p0.endswith(".py") and os.path.isfile(p0) and os.access(p0, os.X_OK):
         return [p0, *args_list]
-    return [sys.executable, "-B", "-m", "heliopause", *args_list]
+    return [sys.executable, "-B", "-m", "heliopause" if _via_launcher() else "atlas", *args_list]
 
 
 def _non_default_lab(server, lab_dir) -> str | None:
