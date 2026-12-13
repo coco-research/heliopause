@@ -1,4 +1,4 @@
-"""AC-1 / AC-1b tests for root install.sh in a fenced HOME and TMPDIR."""
+"""Tests for root install.sh in a fenced HOME and TMPDIR."""
 
 from __future__ import annotations
 
