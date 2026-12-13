@@ -7,6 +7,8 @@ import threading
 from http.client import HTTPConnection
 from pathlib import Path
 
+import pytest
+
 import atlas
 from atlas import repocheck
 from atlas.__main__ import make_server
@@ -15,6 +17,11 @@ from atlas.plugin import _first_run
 
 ROOT = Path(__file__).resolve().parents[1]
 _SAFE_PATH_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/~+-")
+
+
+@pytest.fixture(autouse=True)
+def _pin_clone_route(monkeypatch):
+    monkeypatch.setattr(atlas, "_via_launcher", lambda: False)
 
 
 def _shown_dir(path: Path) -> str:

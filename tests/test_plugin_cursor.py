@@ -23,6 +23,11 @@ from atlas.connectors import _CURSOR
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _pin_clone_route(monkeypatch) -> None:
+    monkeypatch.setattr(atlas, "_via_launcher", lambda: False)
+
+
 def _chmod_connectors(dest: Path) -> None:
     for folder, _dirs, files in os.walk(dest):
         os.chmod(folder, 0o700)
