@@ -84,7 +84,8 @@
       own.appendChild(el("p", "verb", "Connect My Tools"));
       var ownDesc = el("p");
       ownDesc.appendChild(document.createTextNode("Scan for Claude Code, Codex or Cursor on this Mac and set up your own local company ("));
-      ownDesc.appendChild(el("span", "mono", "~/.heliopause"));
+      // ponytail: ceiling = shows the default ~/heliopause-lab even under a custom --lab; upgrade path = read the active lab path from /api/now.
+      ownDesc.appendChild(el("span", "mono", "~/heliopause-lab"));
       ownDesc.appendChild(document.createTextNode(")."));
       own.appendChild(ownDesc);
       own.appendChild(btn("Start Setup Wizard", "btn", "start-setup", startSetup));
