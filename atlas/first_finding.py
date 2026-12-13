@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from atlas import github, hookcheck, repocheck
+from atlas import github, hookcheck, plugin_install_cmd, repocheck
 
 NONE = "I didn't find anything to flag in Hooks & checks or Repo standard."
 
@@ -17,9 +17,6 @@ _LABEL = {
     "grok": "Grok",
 }
 _MISSING = "{name} is connected but has no Heliopause hook, so its work won't show here."
-# Appended to Claude Code's and Cursor's missing-hook lines. Backticks mark the command for the setup page.
-_CLAUDE_FIX = "Run `atlas plugin install --host claude` to add it."
-_CURSOR_FIX = "Run `atlas plugin install --host cursor` to add it."
 _UNREADABLE = "Heliopause couldn't read {name}'s hook file ({file}), so its hooks aren't listed."
 _REPO = (
     ("protection", "{repo}: Anyone with write access can push to main without a pull request."),
@@ -73,6 +70,11 @@ def _name(tool: str) -> str:
     return _LABEL.get(tool, tool)
 
 
+def _fix(host: str) -> str:
+    # Appended to Claude Code's and Cursor's missing-hook lines. Backticks mark the command for the setup page.
+    return f"Run `{plugin_install_cmd(host)}` to add it."
+
+
 def _missing(lab, home, _run) -> dict | None:
     rows = hookcheck.list_hooks(Path(home), lab)
     ours = {row["tool"] for row in rows if row.get("ours") is True}
@@ -81,9 +83,9 @@ def _missing(lab, home, _run) -> dict | None:
             continue
         line = _MISSING.format(name=_name(tool))
         if tool == "claude-code":
-            line = f"{line} {_CLAUDE_FIX}"
+            line = f"{line} {_fix('claude')}"
         elif tool == "cursor":
-            line = f"{line} {_CURSOR_FIX}"
+            line = f"{line} {_fix('cursor')}"
         return {
             "kind": "hook_missing",
             "tool": tool,

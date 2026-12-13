@@ -14,6 +14,8 @@ In scope: the server, its JSON API, and the page.
 
 ## Security model
 
+In this section, `atlas <command>` means `heliopause <command>` if you used the installer, or `cd ~/Heliopause && python3 -B -m atlas <command>` if you cloned.
+
 - The server binds `127.0.0.1` only.
 - Host is locked on every request. Any other host is rejected.
 - Every response sends a strict Content-Security-Policy and `X-Content-Type-Options: nosniff`.

@@ -23,7 +23,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from atlas import __version__, connect, labfs, paths
+from atlas import __version__, connect, labfs, paths, plugin_install_cmd
 
 _CONTEXT_MAX = 10000  # SessionStart additionalContext cap
 # ponytail: one read, not a stream. A bigger hook payload is ignored.
@@ -42,7 +42,6 @@ DONE = "cursor: connected. Start a Cursor session in {lab} to see it on Now."
 ALREADY = "cursor: already connected. Nothing to change."
 UNINSTALLED = "cursor: removed Heliopause's hook entries from {path} and deleted {runtime}. Other entries are unchanged. Your backup is still at {backup}."
 STATUS_ON = "cursor: connected ({path})"
-STATUS_OFF = "cursor: not connected. Run: atlas plugin install --host cursor"
 UPDATE = "cursor: nothing to update. The hook entries run this install's connector."
 _RUNTIME_REL = "Heliopause/connectors/runtime"
 _NO_LAB = "atlas plugin: no lab folder was found"
@@ -818,10 +817,14 @@ def uninstall(hosts: list[str] | None = None) -> int:
     return 0 if all(code == 0 for code in codes) else 1
 
 
+def _status_off() -> str:
+    return f"cursor: not connected. Run: {plugin_install_cmd('cursor')}"
+
+
 def _status_cursor() -> int:
     lab = _find_lab()
     if lab is None:
-        print(STATUS_OFF)
+        print(_status_off())
         return 0
     try:
         on = connect.is_connected("cursor", lab)
@@ -829,7 +832,7 @@ def _status_cursor() -> int:
         print(f"atlas plugin: {err}", file=sys.stderr)
         return 1
     path = str(lab / ".cursor" / "hooks.json")
-    print(STATUS_ON.format(path=path) if on else STATUS_OFF)
+    print(STATUS_ON.format(path=path) if on else _status_off())
     return 0
 
 
