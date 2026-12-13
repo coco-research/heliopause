@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -14,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+import atlas
 from atlas import plugin
 from atlas.connect import CURSOR_COMMAND
 from atlas.connectors import _CURSOR
@@ -423,9 +425,38 @@ def test_install_without_a_lab_writes_nothing(tmp_path: Path, monkeypatch, capsy
     assert not (home / ".cursor").exists()
     assert plugin.run(["status", "--host", "cursor"]) == 0
     captured = capsys.readouterr()
-    assert captured.out == plugin.STATUS_OFF + "\n"
+    expected_root = str(ROOT.resolve())
+    if any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/~+-" for c in expected_root):
+        expected_root = shlex.quote(expected_root)
+    assert captured.out == (
+        f"cursor: not connected. Run: cd {expected_root} && python3 -B -m atlas plugin install --host cursor\n"
+    )
     assert captured.err == ""
     assert _files(home) == before
+
+
+def test_status_off_follows_install_route(tmp_path: Path, monkeypatch, capsys) -> None:
+    home, lab = _home_with_connectors(tmp_path, monkeypatch, lab=False, atlas_pkg=False)
+    assert lab is None
+
+    monkeypatch.setattr(atlas, "_via_launcher", lambda: True, raising=False)
+    assert plugin.run(["status", "--host", "cursor"]) == 0
+    assert capsys.readouterr().out == "cursor: not connected. Run: heliopause plugin install --host cursor\n"
+
+    monkeypatch.setattr(atlas, "_via_launcher", lambda: False, raising=False)
+    assert plugin.run(["status", "--host", "cursor"]) == 0
+    expected_root = str(ROOT.resolve())
+    if any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/~+-" for c in expected_root):
+        expected_root = shlex.quote(expected_root)
+    assert capsys.readouterr().out == (
+        f"cursor: not connected. Run: cd {expected_root} && python3 -B -m atlas plugin install --host cursor\n"
+    )
+
+    monkeypatch.setattr(atlas, "__file__", str(home.resolve() / "Heliopause" / "atlas" / "__init__.py"))
+    assert plugin.run(["status", "--host", "cursor"]) == 0
+    assert capsys.readouterr().out == (
+        "cursor: not connected. Run: cd ~/Heliopause && python3 -B -m atlas plugin install --host cursor\n"
+    )
 
 
 def test_install_refuses_a_root_that_is_not_home_heliopause(tmp_path: Path, monkeypatch, capsys) -> None:

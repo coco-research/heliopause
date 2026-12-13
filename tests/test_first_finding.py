@@ -1,17 +1,40 @@
 """The first finding. Tmp home and lab only. gh is a fake run, never the network."""
 
 import json
+import shlex
+import sys
 import threading
 from http.client import HTTPConnection
 from pathlib import Path
 
+import atlas
 from atlas import repocheck
 from atlas.__main__ import make_server
 from atlas.first_finding import NONE, top
 from atlas.plugin import _first_run
 
 ROOT = Path(__file__).resolve().parents[1]
-_CURSOR_FIX = "Run `atlas plugin install --host cursor` to add it."
+_SAFE_PATH_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/~+-")
+
+
+def _shown_dir(path: Path) -> str:
+    absolute = path.resolve()
+    try:
+        relative = absolute.relative_to(Path.home().resolve())
+    except (ValueError, RuntimeError):
+        shown = str(absolute)
+    else:
+        shown = "~" if relative == Path(".") else "~/" + relative.as_posix()
+    if any(char not in _SAFE_PATH_CHARS for char in shown):
+        return shlex.quote(str(absolute))
+    return shown
+
+
+def _clone_fix(host: str) -> str:
+    return f"Run `cd {_shown_dir(ROOT)} && python3 -B -m atlas plugin install --host {host}` to add it."
+
+
+_CURSOR_FIX = _clone_fix("cursor")
 _MISSING_LINE = (
     "Cursor is connected but has no Heliopause hook, so its work won't show here. " + _CURSOR_FIX
 )
@@ -191,7 +214,15 @@ def test_first_run_text(tmp_path, monkeypatch):
     home = _home(tmp_path, _FOREIGN)
     monkeypatch.setenv("HOME", str(home))
     found = _first_run(_lab(tmp_path, roles={"lab": "cursor"}))
-    assert found == _WITH
+    expected_line = (
+        "Cursor is connected but has no Heliopause hook, so its work won't show here. "
+        + _clone_fix("cursor")
+    )
+    assert found == (
+        "Open with exactly one sentence: "
+        f"'Here's one thing I found in your setup: {expected_line}' "
+        "Then ask: 'Which project should I watch first?' Don't list folders."
+    )
     quiet_home = tmp_path / "empty-home"
     quiet_home.mkdir()
     monkeypatch.setenv("HOME", str(quiet_home))
@@ -233,13 +264,68 @@ def test_cursor_missing_line_names_the_install(tmp_path):
     assert found["line"].endswith(" " + _CURSOR_FIX)
 
 
-def test_claude_code_missing_line_names_the_install(tmp_path):
+def test_claude_code_missing_line_names_the_install(tmp_path, monkeypatch):
+    monkeypatch.setattr(atlas, "_via_launcher", lambda: False, raising=False)
     found = top(_lab(tmp_path, roles={"lab": "claude-code"}), _home(tmp_path))
     assert found["kind"] == "hook_missing" and found["tool"] == "claude-code"
     assert found["line"] == (
         "Claude Code is connected but has no Heliopause hook, so its work won't show here. "
-        "Run `atlas plugin install --host claude` to add it."
+        + _clone_fix("claude")
     )
+
+
+def test_missing_hook_lines_follow_install_route(tmp_path, monkeypatch):
+    # Launcher route: heliopause plugin install --host <claude|cursor>.
+    monkeypatch.setattr(atlas, "_via_launcher", lambda: True, raising=False)
+    l_claude = tmp_path / "l-claude"
+    l_claude.mkdir()
+    claude_found = top(_lab(l_claude, roles={"lab": "claude-code"}), _home(l_claude))
+    assert claude_found["line"].endswith(" Run `heliopause plugin install --host claude` to add it.")
+
+    cursor_home = tmp_path / "l-cursor" / "home"
+    cursor_lab = _lab(cursor_home, roles={"hq": "claude-code", "lab": "claude-code", "factory": ["cursor"]})
+    _claude_ours(cursor_home)
+    cursor_found = top(cursor_lab, cursor_home)
+    assert cursor_found["line"].endswith(" Run `heliopause plugin install --host cursor` to add it.")
+
+    # Clone route: cd <dir> && python3 -B -m atlas plugin install --host <claude|cursor>.
+    monkeypatch.setattr(atlas, "_via_launcher", lambda: False, raising=False)
+    c_claude = tmp_path / "c-claude"
+    c_claude.mkdir()
+    claude_clone = top(_lab(c_claude, roles={"lab": "claude-code"}), _home(c_claude))
+    assert claude_clone["line"].endswith(" " + _clone_fix("claude"))
+    cursor_clone = top(cursor_lab, cursor_home)
+    assert cursor_clone["line"].endswith(" " + _clone_fix("cursor"))
+
+    # Default clone under home shows ~/Heliopause; spaces in the clone path are shell-quoted.
+    fake_home = (tmp_path / "fake-home").resolve()
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setattr(atlas, "__file__", str(fake_home / "Heliopause" / "atlas" / "__init__.py"))
+    d_claude = tmp_path / "d-claude"
+    d_claude.mkdir()
+    default_clone = top(_lab(d_claude, roles={"lab": "claude-code"}), _home(d_claude))
+    assert default_clone["line"].endswith(
+        " Run `cd ~/Heliopause && python3 -B -m atlas plugin install --host claude` to add it."
+    )
+
+    spaced_root = fake_home / "My Heliopause"
+    monkeypatch.setattr(atlas, "__file__", str(spaced_root / "atlas" / "__init__.py"))
+    s_claude = tmp_path / "s-claude"
+    s_claude.mkdir()
+    spaced_clone = top(_lab(s_claude, roles={"lab": "claude-code"}), _home(s_claude))
+    assert spaced_clone["line"].endswith(
+        f" Run `cd {shlex.quote(str(spaced_root))} && python3 -B -m atlas plugin install --host claude` to add it."
+    )
+
+    # Python 3.9 compatibility: sys.orig_argv may be absent; _via_launcher lives on atlas and is re-exported by __main__.
+    monkeypatch.undo()
+    from atlas import __main__ as main_mod
+
+    assert hasattr(atlas, "_via_launcher")
+    assert main_mod._via_launcher is atlas._via_launcher
+    monkeypatch.setattr(sys, "orig_argv", ["python3", "-B", "-m", "heliopause", "up"], raising=False)
+    assert atlas._via_launcher() is True
 
 
 def test_other_tool_missing_line_is_unchanged(tmp_path):

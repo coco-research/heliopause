@@ -16,6 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from atlas import _via_launcher
+
 _BIND_RETRIES = 15
 _BIND_DELAY = 0.1
 _SAMPLE_ORIGIN = ".sample-origin.json"
@@ -143,19 +145,6 @@ def _non_default_lab(server, lab_dir) -> str | None:
     if lab_dir is not None and Path(lab_dir).resolve() != paths.default_lab().resolve():
         return str(lab_dir)
     return None
-
-
-def _via_launcher() -> bool:
-    spec = getattr(sys.modules.get("__main__"), "__spec__", None)
-    if spec is not None and (getattr(spec, "name", None) or "").startswith("heliopause"):
-        return True
-    orig = getattr(sys, "orig_argv", None) or []
-    for i, arg in enumerate(orig):
-        if arg == "-m" and i + 1 < len(orig):
-            return orig[i + 1].split(".", 1)[0] == "heliopause"
-    if len(orig) >= 2 and Path(orig[1]).name == "heliopause":
-        return True
-    return not orig and "heliopause" in sys.modules
 
 
 def _roles_payload(server) -> dict:
