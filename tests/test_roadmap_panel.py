@@ -263,7 +263,7 @@ var payload = { rows: [
   { file: "c.md", name: "Charlie", node: null, priority: "P1", week1: { done: 0, total: 0 }, week2: { done: 1, total: 1 }, done: 1, total: 1, next_demo: { date: "2026-12-01", text: "later", past: false }, text: "charlie" },
   { file: "z.md", name: "Zed", node: "zed", priority: "Other", week1: { done: 0, total: 1 }, week2: { done: 0, total: 1 }, done: 0, total: 2, next_demo: null, text: "zed" },
   { file: "d.md", name: "Delta", node: "delta", priority: "P2", week1: { done: 1, total: 2 }, week2: { done: 0, total: 2 }, done: 1, total: 4, next_demo: null, text: "delta" },
-  { file: "n.md", name: "Aaron", node: null, priority: "nope", week1: { done: 0, total: 0 }, week2: { done: 0, total: 0 }, done: 0, total: 0, next_demo: null, text: "aaron" }
+  { file: "n.md", name: "Nora", node: null, priority: "nope", week1: { done: 0, total: 0 }, week2: { done: 0, total: 0 }, done: 0, total: 0, next_demo: null, text: "nora" }
 ] };
 renderRoadmap(payload);
 var first = dump();
@@ -317,7 +317,7 @@ def test_roadmap_panel_runs():
     assert [r["name"] for r in out["first"][0]["rows"]] == ["Alpha"]
     assert [r["name"] for r in out["first"][1]["rows"]] == ["Bravo", "Charlie"]
     assert [r["name"] for r in out["first"][2]["rows"]] == ["Delta Prime"]
-    assert [r["name"] for r in out["first"][3]["rows"]] == ["Aaron", "Zed"]
+    assert [r["name"] for r in out["first"][3]["rows"]] == ["Nora", "Zed"]
     alpha, bravo, charlie, delta, zed = (out["first"][i]["rows"][j] for i, j in ((0, 0), (1, 0), (1, 1), (2, 0), (3, 1)))
     assert alpha["demo"] == "10-02 \u00b7 ships" and alpha["past"] is True
     assert alpha["flags"][0]["text"] == "\u25c7 Blocked" and "amber" in alpha["flags"][0]["cls"]
@@ -349,7 +349,7 @@ def test_roadmap_panel_runs():
         {"priority": "P0", "names": ["Alpha"]},
         {"priority": "P1", "names": ["Bravo", "Charlie"]},
         {"priority": "P2", "names": ["Delta Prime"]},
-        {"priority": "Other", "names": ["Aaron", "Zed"]},
+        {"priority": "Other", "names": ["Nora", "Zed"]},
     ]
     assert out["flipped"] == out["afterEdit"]["order"]
     assert out["alpha"] == []

@@ -174,7 +174,7 @@ def test_nothing_to_migrate_on_a_fresh_home(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-# ---- ADV-1: links and existing targets are refused, the old folders stay as they were -----------------------------------
+# ---- symlinks and existing targets are refused, the old folders stay as they were ---------------------------------------
 
 
 @pytest.mark.parametrize("where", [".atlas", "atlas-lab", "atlas-lab/queue"])

@@ -1,4 +1,4 @@
-"""Credential redaction and env= denylist tests for harness (AC-1..AC-11)."""
+"""Credential redaction and env= denylist tests for harness."""
 
 from __future__ import annotations
 

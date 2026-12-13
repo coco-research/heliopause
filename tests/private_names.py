@@ -1,6 +1,6 @@
 """Banned-name checks read their names from a private file outside the repo, so the repo itself names nobody.
 
-The file is ~/.config/coco-private/banned-names.txt (or $ATLAS_BANNED_NAMES): one case-insensitive
+The file is ~/.config/heliopause/banned-names.txt (or $ATLAS_BANNED_NAMES): one case-insensitive
 literal per line, blank lines and '#' comments skipped. A literal matches anywhere in the text (substring),
 so short entries match inside longer words too. Without the file, the checks skip and say why.
 CI has no such file, so there they always skip: run the suite with the file present by hand before every release.
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-DEFAULT = "~/.config/coco-private/banned-names.txt"
+DEFAULT = "~/.config/heliopause/banned-names.txt"
 # Fixed skip messages: a skip line ends up in CI logs, so it names no path on the runner.
 _SKIP_MISSING = "banned-name check skipped: private names file not found (set ATLAS_BANNED_NAMES)"
 _SKIP_EMPTY = "banned-name check skipped: private names file has no names"
