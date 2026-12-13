@@ -84,6 +84,8 @@ Everything below happens only when you run the command. The table says how to un
 
 Three steps write inside `~/atlas-lab` without asking: the scan report, the optional profile step, and `atlas up`. Everything outside `~/atlas-lab` waits for your yes.
 
+In this section, `atlas <command>` means `heliopause <command>` if you used the installer, or `cd ~/Heliopause && python3 -B -m atlas <command>` if you cloned.
+
 **What it reads**
 - The folders you point it at.
 - Your AI tools' hook and settings files, to list your hooks: `~/.claude/settings.json`, `~/.claude/settings.local.json`, `~/.cursor/hooks.json`, `~/.codex/hooks.json` and `~/.grok/hooks/*.json`. From `~/.claude.json`, `~/.cursor/mcp.json` and your other tools' MCP files it reads only the server names.
