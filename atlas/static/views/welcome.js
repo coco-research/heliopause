@@ -27,15 +27,19 @@
   function render(root, ctx) {
     ensureCss("/views/setup.css");
     ensureCss("/views/welcome.css");
-    var sampleError = false;
+    var sampleError = "";
     var busy = false;
 
     function openSample() {
       if (busy) return;
       busy = true;
-      sampleError = false;
+      sampleError = "";
       paint();
-      var onFail = function () { busy = false; sampleError = true; paint(); };
+      var onFail = function (err) {
+        busy = false;
+        sampleError = (err && (err.code === "timeout" || err.message === "timeout")) ? "timeout" : "unavailable";
+        paint();
+      };
       if (HP && typeof HP.switchMode === "function") return HP.switchMode("sample", onFail);
       if (ctx && typeof ctx.api === "function") return ctx.api("/api/mode/sample", { method: "POST", body: {} }).then(function () { busy = false; }, onFail);
       onFail();
@@ -79,8 +83,13 @@
         mk.setAttribute("aria-hidden", "true");
         res.appendChild(mk);
         var msg = el("span");
-        msg.appendChild(el("b", "", "The sample company didn't open."));
-        msg.appendChild(document.createTextNode(" Heliopause couldn't make its throwaway folder (the disk may be full). Your own setup is untouched. Free some space and try again."));
+        if (sampleError === "timeout") {
+          msg.appendChild(el("b", "", "The sample company didn't open in time."));
+          msg.appendChild(document.createTextNode(" Heliopause took too long to restart. Your own setup is untouched. Try again or reload the page."));
+        } else {
+          msg.appendChild(el("b", "", "The sample company didn't open."));
+          msg.appendChild(document.createTextNode(" Heliopause couldn't make its throwaway folder (the disk may be full). Your own setup is untouched. Free some space and try again."));
+        }
         res.appendChild(msg);
         box.appendChild(res);
         var acts = el("div", "acts");
@@ -92,7 +101,7 @@
 
       var note = el("p", "note");
       note.appendChild(document.createTextNode("You started this with "));
-      note.appendChild(el("span", "mono", "heliopause up"));
+      note.appendChild(el("span", "mono", "python3 -B -m atlas up"));
       note.appendChild(document.createTextNode(". If you already use "));
       note.appendChild(el("span", "mono", "atlas"));
       note.appendChild(document.createTextNode(" and "));

@@ -84,14 +84,23 @@ def test_test_message_roundtrip_guards_and_p95(tmp_path: Path) -> None:
         assert _req(port, "POST", "/api/test-message", payload, {**gate, "Origin": "https://evil.test"})[0] == 403
         assert _req(port, "POST", "/api/test-message", payload, {**gate, "Sec-Fetch-Site": "cross-site"})[0] == 403
 
-        # 201 chars or line break -> 400; 2 KB body -> 403; unknown role -> 400; zero writes.
+        # 201 chars, newline, whitespace-only, empty, unknown role -> 400; 2 KB body -> 403; zero writes.
         assert _req(port, "POST", "/api/test-message", json.dumps({"to": "factory", "text": "x" * 201}).encode(), gate)[0] == 400
         assert _req(port, "POST", "/api/test-message", json.dumps({"to": "factory", "text": "a\nb"}).encode(), gate)[0] == 400
         assert _req(port, "POST", "/api/test-message", json.dumps({"to": "factory", "text": "a\rb"}).encode(), gate)[0] == 400
         assert _req(port, "POST", "/api/test-message", json.dumps({"to": "factory", "text": ""}).encode(), gate)[0] == 400
+        assert _req(port, "POST", "/api/test-message", json.dumps({"to": "factory", "text": "   \t  "}).encode(), gate)[0] == 400
         assert _req(port, "POST", "/api/test-message", json.dumps({"to": "boss", "text": "hi"}).encode(), gate)[0] == 400
         assert _req(port, "POST", "/api/test-message", json.dumps({"to": "factory", "text": "a", "pad": "z" * 2048}).encode(), gate)[0] == 403
         assert _snap(sample_lab) == before_snap
+
+        # 200 non-ASCII characters (> 400 UTF-8 bytes) fits under max_bytes=1024 and is accepted (201).
+        wide_text = "あ" * 200
+        wide_body = json.dumps({"to": "factory", "text": wide_text}, ensure_ascii=False).encode("utf-8")
+        assert len(wide_body) > 400
+        code, wide_res = _req(port, "POST", "/api/test-message", wide_body, gate)
+        assert code == 201 and wide_res["ok"] is True
+        assert json.loads((sample_lab / wide_res["file"]).read_text(encoding="utf-8"))["summary"] == wide_text
 
         # Valid send -> 201, counts +1, file exists at returned path.
         code, res = _req(port, "POST", "/api/test-message", payload, gate)
@@ -100,7 +109,7 @@ def test_test_message_roundtrip_guards_and_p95(tmp_path: Path) -> None:
         assert res["file"] == f".heliopause/done/factory/{res['id']}.json"
         assert (sample_lab / res["file"]).is_file()
         code, after_now = _req(port, "GET", "/api/now")
-        assert code == 200 and after_now["counts"]["messages_today"] == 4 and after_now["counts"]["jobs_done_today"] == 2
+        assert code == 200 and after_now["counts"]["messages_today"] == 5 and after_now["counts"]["jobs_done_today"] == 3
         assert after_now["moving"][0]["id"] == res["id"] and after_now["moving"][0]["summary"] == "hi"
 
         # Quality target: 20 sends p95 < 1.5 s (1500 ms).
@@ -136,6 +145,49 @@ def test_test_message_404_without_lab(tmp_path: Path) -> None:
         proc.wait(timeout=10)
 
 
+def test_test_message_requires_node_and_hq_roles_fallback(tmp_path: Path) -> None:
+    from atlas import init
+
+    home, tmp_dir, lab = tmp_path / "home", tmp_path / "tmp", tmp_path / "lab"
+    home.mkdir(); tmp_dir.mkdir()
+    init.ensure(lab)  # nodes: lead (lab), worker (factory); no hq node and no roles.hq
+    port = _free_port()
+    proc = subprocess.Popen(
+        [sys.executable, "-B", "-m", "atlas", "--lab", str(lab), "--root", str(lab), "--port", str(port), "--no-ring"],
+        cwd=ROOT, env=_env(home, tmp_dir), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    )
+    try:
+        nonce = _wait_up(port)
+        gate = {"Origin": f"http://127.0.0.1:{port}", "X-Atlas-UI": nonce,
+                "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json"}
+
+        # No hq node and no roles.hq -> 400 "role has no nodes".
+        code, body = _req(port, "POST", "/api/test-message", b'{"to":"hq","text":"hi"}', gate)
+        assert code == 400 and body == {"error": "role has no nodes"}
+
+        # Setting roles.hq enables to="hq" even with no hq entry in nodes.
+        roles_body = json.dumps({"roles": {"hq": "you", "lab": "claude-code", "factory": ["claude-code"]}}).encode()
+        code, _ = _req(port, "POST", "/api/roles", roles_body, gate)
+        assert code == 200
+        code, res = _req(port, "POST", "/api/test-message", b'{"to":"hq","text":"hello hq"}', gate)
+        assert code == 201 and res["ok"] is True
+        assert res["file"] == f".heliopause/done/hq/{res['id']}.json"
+        assert (lab / res["file"]).is_file()
+
+        # Removing nodes causes factory and lab to return 400 "role has no nodes", while hq keeps working.
+        doc = json.loads((lab / "atlas.json").read_text(encoding="utf-8"))
+        doc["nodes"] = []
+        (lab / "atlas.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        for role in ("factory", "lab"):
+            code, body = _req(port, "POST", "/api/test-message", json.dumps({"to": role, "text": "hi"}).encode(), gate)
+            assert code == 400 and body == {"error": "role has no nodes"}
+        code, res2 = _req(port, "POST", "/api/test-message", b'{"to":"hq","text":"still ok"}', gate)
+        assert code == 201 and res2["ok"] is True
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
 def test_roles_echo_and_idempotent_echo_job(tmp_path: Path) -> None:
     from atlas import init, lifecycle, roles, screens
 
@@ -153,3 +205,68 @@ def test_roles_echo_and_idempotent_echo_job(tmp_path: Path) -> None:
     m = roles.echo(lab, "factory", "second message")
     assert m["state"] == "done" and (lab / ".heliopause" / "done" / "factory" / f"{m['id']}.json").is_file()
     assert screens.now(lab)["counts"]["messages_today"] == 2
+
+
+def test_roles_echo_is_atomic_and_unleasable_under_concurrent_consumer(tmp_path: Path, monkeypatch) -> None:
+    from contextlib import contextmanager
+    from email.message import Message
+    from io import BytesIO
+    from types import SimpleNamespace
+    from atlas import __main__ as atlas_main, init, roles
+
+    lab = tmp_path / "lab"
+    init.ensure(lab)
+    (lab / "atlas.json").write_text(json.dumps({"nodes": [{"id": "n1", "role": "factory"}]}), encoding="utf-8")
+    monkeypatch.setattr(atlas_main, "LAB", True)
+    monkeypatch.setattr(atlas_main, "LAB_DIR", lab)
+
+    real_lock = roles._role_lock
+    lock_entries = 0
+    leased_ids: list[str] = []
+    in_consumer = False
+
+    @contextmanager
+    def _racing_lock(root, role):
+        nonlocal lock_entries, in_consumer
+        if not in_consumer:
+            lock_entries += 1
+        with real_lock(root, role):
+            yield
+        # Right after echo releases the role lock, simulate a consumer racing to take + ack inbox items.
+        if not in_consumer:
+            in_consumer = True
+            try:
+                taken = roles.take(lab, "factory")
+                for item in taken:
+                    leased_ids.append(item["id"])
+                    roles.ack(lab, "factory", item["id"])
+            finally:
+                in_consumer = False
+
+    monkeypatch.setattr(roles, "_role_lock", _racing_lock)
+    payload = json.dumps({"to": "factory", "text": "concurrent probe"}).encode("utf-8")
+    headers = Message()
+    for k, v in (
+        ("Host", "127.0.0.1:8765"),
+        ("Origin", "http://127.0.0.1:8765"),
+        ("X-Atlas-UI", "test-nonce"),
+        ("Sec-Fetch-Site", "same-origin"),
+        ("Content-Type", "application/json"),
+        ("Content-Length", str(len(payload))),
+    ):
+        headers[k] = v
+    handler = SimpleNamespace(
+        server=SimpleNamespace(ui_nonce="test-nonce", server_address=("127.0.0.1", 8765)),
+        headers=headers,
+        rfile=BytesIO(payload),
+    )
+    code, body = atlas_main._test_message_post(handler)
+    assert code == 201, f"expected 201, got {code}: {body}"
+    assert body["ok"] is True
+    assert lock_entries == 1, f"echo took the role lock {lock_entries} times instead of 1"
+    assert leased_ids == [], f"consumer leased the test job: {leased_ids}"
+    done_path = lab / ".heliopause" / "done" / "factory" / f"{body['id']}.json"
+    assert done_path.is_file()
+    assert stat.S_IMODE(done_path.stat().st_mode) == 0o600
+    assert json.loads(done_path.read_text(encoding="utf-8"))["state"] == "done"
+    assert list((lab / ".heliopause" / "inbox" / "factory").glob("*.json")) == []

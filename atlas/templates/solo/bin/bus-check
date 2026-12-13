@@ -3,6 +3,7 @@
 # Checks: layout, board line format, feed headers, inbox/, done/ and briefs/ file headers.
 # Env: LAB_ROOT, else ATLAS_LAB, else the folder that contains this bin/.
 set -u
+umask 077
 ROOT="${LAB_ROOT:-${ATLAS_LAB:-$(cd "$(dirname "$0")/.." && pwd)}}"
 errs=0; warns=0
 err()  { echo "FAIL  $*"; errs=$((errs + 1)); }

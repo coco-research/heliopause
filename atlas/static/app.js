@@ -104,6 +104,12 @@
     return key;
   };
 
+  // One duration formatter shared by composer and setup.
+  HP.fmtMs = function (ms) {
+    var v = typeof ms === "number" && isFinite(ms) && ms >= 0 ? ms : 0;
+    return v >= 100 ? (v / 1000).toFixed(1) + " s" : v + " ms";
+  };
+
   function listenAddr() {
     var p = location.port;
     if (!p) p = location.protocol === "https:" ? "443" : "80";
@@ -141,9 +147,16 @@
       }
       return fetch(path, init).then(function (res) {
         if (!res.ok) {
-          var err = new Error("HTTP " + res.status);
-          err.status = res.status;
-          throw err;
+          var parse = typeof res.json === "function"
+            ? Promise.resolve(res.json()).catch(function () { return null; })
+            : Promise.resolve(null);
+          return parse.then(function (body) {
+            var reason = body && typeof body.error === "string" ? body.error : "";
+            var err = new Error(reason || ("HTTP " + res.status));
+            err.status = res.status;
+            if (reason) err.reason = reason;
+            throw err;
+          });
         }
         return res.json();
       });
@@ -291,6 +304,35 @@
     root.appendChild(wrap);
   };
 
+  function renderSwitchTimeout(root, target, onFail) {
+    if (!root) return;
+    while (root.firstChild) root.removeChild(root.firstChild);
+    var box = mk("div", "note-box hp-switch-timeout");
+    box.setAttribute("role", "alert");
+    var p = mk("p", "result bad");
+    var mark = mk("span", "m", "▲");
+    mark.setAttribute("aria-hidden", "true");
+    p.appendChild(mark);
+    var msg = mk("span");
+    msg.appendChild(mk("b", "", "Mode switch timed out."));
+    msg.appendChild(document.createTextNode(" Heliopause took too long to restart. Your own setup is untouched. Try again or return to the previous view."));
+    p.appendChild(msg);
+    box.appendChild(p);
+    var acts = mk("div", "acts");
+    var retryBtn = mk("button", "btn btn-accent", "Try again");
+    retryBtn.type = "button";
+    retryBtn.setAttribute("data-action", "retry-mode-switch");
+    retryBtn.addEventListener("click", function () { HP.switchMode(target, onFail); });
+    var backBtn = mk("button", "btn", "Return to previous view");
+    backBtn.type = "button";
+    backBtn.setAttribute("data-action", "restore-view");
+    backBtn.addEventListener("click", function () { route(); });
+    acts.appendChild(retryBtn);
+    acts.appendChild(backBtn);
+    box.appendChild(acts);
+    root.appendChild(box);
+  }
+
   HP.switchMode = function (target, onFail) {
     api("/api/mode/" + (target === "sample" ? "sample" : "own"), { method: "POST", body: {} }).then(function (res) {
       if (res && res.mode === target && !res.restarting) {
@@ -300,8 +342,16 @@
       }
       HP.renderLoading(document.getElementById("hp-view"));
       var started = Date.now();
+      var limit = typeof HP.modeTimeoutMs === "number" && HP.modeTimeoutMs > 0 ? HP.modeTimeoutMs : 10000;
       function retry() {
-        if (Date.now() - started >= 10000) { if (typeof onFail === "function") onFail(new Error("timeout")); return; }
+        if (Date.now() - started >= limit) {
+          var err = new Error("timeout");
+          err.code = "timeout";
+          if (typeof onFail === "function") onFail(err);
+          var view = document.getElementById("hp-view");
+          if (view && view.firstChild && view.firstChild.className === "hp-loading") renderSwitchTimeout(view, target, onFail);
+          return;
+        }
         setTimeout(poll, 300);
       }
       function poll() {
