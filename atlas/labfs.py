@@ -589,6 +589,118 @@ def chmod(root: Path, rel: str | Path, mode: int, *, folder: bool = False) -> No
         os.close(fd)
 
 
+def _tighten_file_fd(dfd: int, name: str, mode: int) -> bool:
+    """Set mode on one regular, singly linked file in dfd without following links. True if mode changed."""
+    st = _lstat(name, dfd)
+    if st is None or stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+        return False
+    try:
+        fd = os.open(name, os.O_RDONLY | _NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | _CLOEXEC, dir_fd=dfd)
+    except OSError:
+        return False
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode) or fst.st_nlink > 1 or stat.S_IMODE(fst.st_mode) == mode:
+            return False
+        os.fchmod(fd, mode)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def _open_real_dir_fd(dfd: int | None, path: str) -> int | None:
+    """Open path (relative to dfd if given) with O_DIRECTORY|O_NOFOLLOW if it is a real folder, else None."""
+    if dfd is not None:
+        st = _lstat(path, dfd)
+        if st is None or stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            return None
+    try:
+        fd = os.open(path, _DIR) if dfd is None else os.open(path, _DIR, dir_fd=dfd)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISDIR(os.fstat(fd).st_mode):
+            os.close(fd)
+            return None
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _fchmod_dir(fd: int, mode: int) -> int:
+    """Set mode on directory fd when different. Returns 1 if changed, else 0."""
+    try:
+        if stat.S_IMODE(os.fstat(fd).st_mode) != mode:
+            os.fchmod(fd, mode)
+            return 1
+    except OSError:
+        pass
+    return 0
+
+
+def _tighten_dir_fd(dfd: int, name: str, dir_mode: int, file_mode: int) -> int:
+    """Tighten one real folder subtree in dfd without following links or hard links."""
+    cfd = _open_real_dir_fd(dfd, name)
+    if cfd is None:
+        return 0
+    changed = _fchmod_dir(cfd, dir_mode)
+    try:
+        for child in sorted(os.listdir(cfd)):
+            cst = _lstat(child, cfd)
+            if cst is None or stat.S_ISLNK(cst.st_mode):
+                continue
+            if stat.S_ISDIR(cst.st_mode):
+                changed += _tighten_dir_fd(cfd, child, dir_mode, file_mode)
+            elif stat.S_ISREG(cst.st_mode) and _tighten_file_fd(cfd, child, file_mode):
+                changed += 1
+    except OSError:
+        pass
+    finally:
+        os.close(cfd)
+    return changed
+
+
+def tighten_lab(
+    root: Path,
+    root_files: tuple[str, ...],
+    dir_modes: tuple[tuple[str, int], ...],
+    *,
+    projects_dir: str = "projects",
+    project_file: str = "START-HERE.md",
+) -> int:
+    """Tighten owner-only modes on Heliopause-created lab paths without following symlinks or hard links."""
+    root_fd = _open_real_dir_fd(None, real_root(root))
+    if root_fd is None:
+        return 0
+    changed = _fchmod_dir(root_fd, 0o700)
+    try:
+        for name in root_files:
+            changed += int(_tighten_file_fd(root_fd, name, 0o600))
+        for name, file_mode in dir_modes:
+            changed += _tighten_dir_fd(root_fd, name, 0o700, file_mode)
+        pfd = _open_real_dir_fd(root_fd, projects_dir)
+        if pfd is not None:
+            try:
+                changed += _fchmod_dir(pfd, 0o700)
+                for sub in sorted(os.listdir(pfd)):
+                    sfd = _open_real_dir_fd(pfd, sub)
+                    if sfd is not None:
+                        try:
+                            changed += int(_tighten_file_fd(sfd, project_file, 0o600))
+                        finally:
+                            os.close(sfd)
+            except OSError:
+                pass
+            finally:
+                os.close(pfd)
+    finally:
+        os.close(root_fd)
+    return changed
+
+
 # Exact files under a lab (relative to the lab root, full match, no wildcard).
 # lab_target() refuses anything else. Other lab writes do not consult this list: they pass their own
 # relative path to append or write, which still refuses a symlink or a second hard link.
