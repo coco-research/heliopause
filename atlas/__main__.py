@@ -145,6 +145,19 @@ def _non_default_lab(server, lab_dir) -> str | None:
     return None
 
 
+def _via_launcher() -> bool:
+    spec = getattr(sys.modules.get("__main__"), "__spec__", None)
+    if spec is not None and (getattr(spec, "name", None) or "").startswith("heliopause"):
+        return True
+    orig = getattr(sys, "orig_argv", None) or []
+    for i, arg in enumerate(orig):
+        if arg == "-m" and i + 1 < len(orig):
+            return orig[i + 1].split(".", 1)[0] == "heliopause"
+    if len(orig) >= 2 and Path(orig[1]).name == "heliopause":
+        return True
+    return not orig and "heliopause" in sys.modules
+
+
 def _roles_payload(server) -> dict:
     from atlas import labfs, paths
 
@@ -441,6 +454,8 @@ class Handler(BaseHTTPRequestHandler):
                         lab_arg=_non_default_lab(self.server, LAB_DIR),
                     )
                     payload["mode"] = "sample" if getattr(self.server, "sample_dir", None) is not None else "own"
+                    if _via_launcher():
+                        payload["launcher"] = True
                 else:
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                     code, payload = messages(LAB_DIR, query)

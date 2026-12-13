@@ -19,7 +19,10 @@ from atlas.roles import new_message, send
 ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / "tests" / "fixtures" / "copy" / "install-commands.md"
 NOW = ROOT / "atlas" / "static" / "views" / "now.js"
+WELCOME = ROOT / "atlas" / "static" / "views" / "welcome.js"
 BARE = re.compile(r"\bheliopause (up|report|doctor|approve)\b")
+BARE_NO_UP = re.compile(r"\bheliopause (report|doctor|approve)\b")
+_LAUNCHER_UP_FILES = {"atlas/static/views/now.js", "atlas/static/views/welcome.js"}
 _INSTALL = (
     "cd ~/Heliopause && python3 -B -m atlas up",
     "cd ~/Heliopause && python3 -B -m atlas doctor",
@@ -127,7 +130,7 @@ vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), sandbox, { filename: "
 function flush() {
   return new Promise(function (resolve) { setImmediate(resolve); });
 }
-function payload(dir, port, lab) {
+function payload(dir, port, lab, launcher) {
   var p = {
     app_dir: dir,
     generated: "2026-10-22T14:24:00Z",
@@ -140,6 +143,7 @@ function payload(dir, port, lab) {
   };
   if (port !== undefined && port !== null) p.port = port;
   if (lab !== undefined && lab !== null) p.lab = lab;
+  if (launcher) p.launcher = true;
   return p;
 }
 function copyButton(root) {
@@ -169,7 +173,7 @@ function setClipboard(mode) {
   }
   sandbox.navigator.clipboard = { writeText: clipOk };
 }
-async function bannerFor(dir, mode, port, lab) {
+async function bannerFor(dir, mode, port, lab, launcher) {
   var step = 0;
   var root = new Node("div");
   written = [];
@@ -178,7 +182,7 @@ async function bannerFor(dir, mode, port, lab) {
   sandbox.HP.views.now.render(root, {
     api: function () {
       step += 1;
-      if (step === 1) return Promise.resolve(payload(dir, port, lab));
+      if (step === 1) return Promise.resolve(payload(dir, port, lab, launcher));
       return Promise.reject(new Error("down"));
     }
   });
@@ -213,9 +217,15 @@ async function bannerFor(dir, mode, port, lab) {
   var custom = await bannerFor("~/Heliopause", "ok", 4311, "X");
   var spaced = await bannerFor("~/Heliopause", "ok", 4311, "/tmp/my lab");
   var onlyLab = await bannerFor("~/Heliopause", "ok", 4300, "X");
+  var launcherHome = await bannerFor("~/Heliopause", "ok", 4300, null, true);
+  var launcherCustom = await bannerFor("~/Heliopause", "ok", 4311, "X", true);
+  var launcherSpaced = await bannerFor("~/Heliopause", "ok", 4311, "/tmp/my lab", true);
+  var launcherOnlyLab = await bannerFor("~/Heliopause", "ok", 4300, "X", true);
   process.stdout.write(JSON.stringify({
     home: home, opt: opt, missing: missing, rejected: rejected,
-    custom: custom, spaced: spaced, onlyLab: onlyLab
+    custom: custom, spaced: spaced, onlyLab: onlyLab,
+    launcherHome: launcherHome, launcherCustom: launcherCustom,
+    launcherSpaced: launcherSpaced, launcherOnlyLab: launcherOnlyLab
   }));
 })().catch(function (err) {
   console.error(err && err.stack ? err.stack : err);
@@ -280,7 +290,7 @@ def test_no_bare_heliopause_command() -> None:
         f"{path.relative_to(ROOT)}:{number}"
         for path in paths
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-        if BARE.search(line)
+        if (BARE_NO_UP if str(path.relative_to(ROOT)) in _LAUNCHER_UP_FILES else BARE).search(line)
     ]
     assert hits == []
     code = _code_only((ROOT / "atlas" / "job_report.py").read_text(encoding="utf-8"))
@@ -387,6 +397,43 @@ def test_offline_banner_keeps_non_default_port_and_lab() -> None:
     assert out["spaced"]["chip"] == "cd ~/Heliopause && python3 -B -m atlas up --port 4311 --lab '/tmp/my lab'"
     assert out["spaced"]["clipboard"] == out["spaced"]["chip"]
     assert out["onlyLab"]["chip"] == "cd ~/Heliopause && python3 -B -m atlas up --lab X"
+    assert out["launcherHome"]["chip"] == "heliopause up"
+    assert out["launcherHome"]["clipboard"] == "heliopause up"
+    assert "cd " not in out["launcherHome"]["chip"]
+    assert out["launcherCustom"]["chip"] == "heliopause up --port 4311 --lab X"
+    assert out["launcherCustom"]["clipboard"] == out["launcherCustom"]["chip"]
+    assert out["launcherSpaced"]["chip"] == "heliopause up --port 4311 --lab '/tmp/my lab'"
+    assert out["launcherOnlyLab"]["chip"] == "heliopause up --lab X"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_welcome_footer_matches_start_route_and_defaults_to_launcher() -> None:
+    script = r"""
+const fs = require("fs"), vm = require("vm");
+function N(t){this.tag=t||"#text";this.children=[];this.attrs={};this._t="";this.className="";this.listeners={};}
+N.prototype.appendChild=function(c){this.children.push(c);return c;};
+Object.defineProperty(N.prototype,"textContent",{get:function(){return this.children.length?this.children.map(function(c){return c.textContent;}).join(""):this._t;},set:function(v){this.children=[];this._t=String(v);}});
+N.prototype.setAttribute=function(k,v){this.attrs[k]=String(v);};
+N.prototype.addEventListener=function(t,f){(this.listeners[t]=this.listeners[t]||[]).push(f);};
+var sb={document:{createElement:function(t){return new N(t);},createTextNode:function(t){var n=new N("#text");n._t=String(t);return n;},querySelector:function(){return null;},head:new N("head")},location:{hash:"#/welcome"},HP:{views:{}},Promise:Promise};
+sb.window=sb; vm.createContext(sb);
+vm.runInContext(fs.readFileSync(process.argv[1],"utf8"),sb,{filename:"welcome.js"});
+function flush(){return new Promise(function(r){setImmediate(r);});}
+async function run(nowResp){var r=new N("div");sb.HP.views.welcome.render(r,nowResp===undefined?{}:{api:function(){return Promise.resolve(nowResp);}});await flush();return r.textContent;}
+(async function(){
+  process.stdout.write(JSON.stringify({
+    noData: await run(undefined),
+    launcher: await run({launcher:true,port:4311}),
+    clone: await run({app_dir:"~/Heliopause",port:4300})
+  }));
+})();
+"""
+    proc = subprocess.run(["node", "-e", script, str(WELCOME)], capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+    out = json.loads(proc.stdout)
+    assert "You started this with heliopause up." in out["noData"]
+    assert "You started this with heliopause up --port 4311." in out["launcher"]
+    assert "You started this with python3 -B -m atlas up." in out["clone"]
 
 
 def test_screens_now_and_live_server_expose_non_default_port_and_lab(tmp_path: Path) -> None:
@@ -427,6 +474,7 @@ def test_screens_now_and_live_server_expose_non_default_port_and_lab(tmp_path: P
         assert body is not None, "server did not respond on /api/now"
         assert body.get("port") == port
         assert body.get("lab") == str(lab)
+        assert body.get("launcher") is True
     finally:
         proc.terminate()
         proc.wait(timeout=10)

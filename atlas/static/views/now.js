@@ -582,22 +582,25 @@
         var port = "";
         if (last && typeof last.port === "number" && last.port > 0) port = String(last.port);
         else if (typeof location !== "undefined" && location && location.port) port = String(location.port);
-        var cmd = "python3 -B -m atlas up";
+        var isLauncher = !!(last && last.launcher === true);
+        var cmd = isLauncher ? "heliopause up" : "python3 -B -m atlas up";
         if (port && port !== "4300") cmd += " --port " + port;
         if (last && typeof last.lab === "string" && last.lab) cmd += " --lab " + shellQuote(last.lab);
-        var up = "cd " + dir + " && " + cmd;
+        var up = isLauncher ? cmd : ("cd " + dir + " && " + cmd);
         var host = "127.0.0.1:" + (port || "4300");
         var down = el("div", "down");
         down.setAttribute("role", "alert");
         var lead = el("p");
         lead.textContent = "This page stopped updating. Start it again:";
         var chip = el("code", "cmd");
-        var cd = el("span");
-        cd.textContent = "cd " + dir + " &&";
+        if (!isLauncher) {
+          var cd = el("span");
+          cd.textContent = "cd " + dir + " &&";
+          chip.appendChild(cd);
+          chip.appendChild(document.createTextNode(" "));
+        }
         var run = el("span");
         run.textContent = cmd;
-        chip.appendChild(cd);
-        chip.appendChild(document.createTextNode(" "));
         chip.appendChild(run);
         var copy = el("button", "btn btn-sm");
         copy.type = "button";
