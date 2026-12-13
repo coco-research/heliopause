@@ -440,6 +440,7 @@ class Handler(BaseHTTPRequestHandler):
                         port=self.server.server_address[1],
                         lab_arg=_non_default_lab(self.server, LAB_DIR),
                     )
+                    payload["mode"] = "sample" if getattr(self.server, "sample_dir", None) is not None else "own"
                 else:
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                     code, payload = messages(LAB_DIR, query)

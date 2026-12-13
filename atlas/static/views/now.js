@@ -505,6 +505,10 @@
         ctx.api("/api/now").then(function (data) {
           if (dead) return;
           var next = data || {};
+          if (next.mode && HP.rolesState && HP.rolesState.mode && next.mode !== HP.rolesState.mode) {
+            location.reload();
+            return;
+          }
           if (next.app_dir) appDir = String(next.app_dir);
           // A good fetch always ends a stop, even when nothing else changed.
           var wasDown = stoppedAt;

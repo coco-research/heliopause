@@ -255,3 +255,17 @@ def test_reexec_error_not_masked_by_cleanup_error(tmp_path: Path, monkeypatch) -
     with pytest.raises(OSError, match="exec failed"):
         main_mod.main(["--root", str(tmp_path), "--port", "0", "--no-ring"])
     assert cleanup_calls == [drop_dir]
+
+
+def test_api_now_reports_mode_in_sample_and_own(tmp_path: Path) -> None:
+    home, tmp_dir, logs = tmp_path / "home", tmp_path / "tmp", tmp_path / "logs"
+    for p in (home, tmp_dir, logs):
+        p.mkdir()
+    with _spawn_up(home, tmp_dir, logs) as (_proc, port):
+        code, now_own = _req(port, "GET", "/api/now")
+        assert code == 200 and now_own.get("mode") == "own"
+        code, body = _req(port, "POST", "/api/mode/sample", b"{}", headers=_gate(port))
+        assert code == 202 and body.get("mode") == "sample"
+        _wait_mode(port, "sample")
+        code, now_sample = _req(port, "GET", "/api/now")
+        assert code == 200 and now_sample.get("mode") == "sample"
