@@ -233,9 +233,20 @@ def test_cursor_missing_line_names_the_install(tmp_path):
     assert found["line"].endswith(" " + _CURSOR_FIX)
 
 
+def test_claude_code_missing_line_names_the_install(tmp_path):
+    found = top(_lab(tmp_path, roles={"lab": "claude-code"}), _home(tmp_path))
+    assert found["kind"] == "hook_missing" and found["tool"] == "claude-code"
+    assert found["line"] == (
+        "Claude Code is connected but has no Heliopause hook, so its work won't show here. "
+        "Run `atlas plugin install --host claude` to add it."
+    )
+
+
 def test_other_tool_missing_line_is_unchanged(tmp_path):
     found = top(_lab(tmp_path, roles={"lab": "codex"}), _home(tmp_path))
     assert found["line"] == "Codex is connected but has no Heliopause hook, so its work won't show here."
+    grok = top(_lab(tmp_path / "grok", roles={"lab": "grok"}), _home(tmp_path / "grok"))
+    assert grok["line"] == "Grok is connected but has no Heliopause hook, so its work won't show here."
 
 
 def test_api_shape(tmp_path, monkeypatch):

@@ -119,7 +119,7 @@ def _orig_argv_for(args_list: list[str]) -> list[str]:
     p0 = sys.argv[0] if sys.argv else ""
     if p0 and not p0.endswith(".py") and os.path.isfile(p0) and os.access(p0, os.X_OK):
         return [p0, *args_list]
-    return [sys.executable, "-B", "-m", "heliopause", *args_list]
+    return [sys.executable, "-B", "-m", "heliopause" if _via_launcher() else "atlas", *args_list]
 
 
 def _non_default_lab(server, lab_dir) -> str | None:
@@ -143,6 +143,19 @@ def _non_default_lab(server, lab_dir) -> str | None:
     if lab_dir is not None and Path(lab_dir).resolve() != paths.default_lab().resolve():
         return str(lab_dir)
     return None
+
+
+def _via_launcher() -> bool:
+    spec = getattr(sys.modules.get("__main__"), "__spec__", None)
+    if spec is not None and (getattr(spec, "name", None) or "").startswith("heliopause"):
+        return True
+    orig = getattr(sys, "orig_argv", None) or []
+    for i, arg in enumerate(orig):
+        if arg == "-m" and i + 1 < len(orig):
+            return orig[i + 1].split(".", 1)[0] == "heliopause"
+    if len(orig) >= 2 and Path(orig[1]).name == "heliopause":
+        return True
+    return not orig and "heliopause" in sys.modules
 
 
 def _roles_payload(server) -> dict:
@@ -440,6 +453,9 @@ class Handler(BaseHTTPRequestHandler):
                         port=self.server.server_address[1],
                         lab_arg=_non_default_lab(self.server, LAB_DIR),
                     )
+                    payload["mode"] = "sample" if getattr(self.server, "sample_dir", None) is not None else "own"
+                    if _via_launcher():
+                        payload["launcher"] = True
                 else:
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                     code, payload = messages(LAB_DIR, query)

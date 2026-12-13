@@ -160,3 +160,5 @@ def test_mode_switch_timeout_recovers_and_distinguishes_copy() -> None:
     assert "disk may be full" not in out["welcomeTimeoutText"].lower()
     assert "in time" in out["welcomeTimeoutText"].lower() or "timed out" in out["welcomeTimeoutText"].lower()
     assert "disk may be full" in out["welcome507Text"].lower()
+    assert "~/heliopause-lab" in out["welcome507Text"]
+    assert "~/.heliopause" not in out["welcome507Text"]

@@ -17,7 +17,8 @@ _LABEL = {
     "grok": "Grok",
 }
 _MISSING = "{name} is connected but has no Heliopause hook, so its work won't show here."
-# Appended to Cursor's missing-hook line. Backticks mark the command for the setup page.
+# Appended to Claude Code's and Cursor's missing-hook lines. Backticks mark the command for the setup page.
+_CLAUDE_FIX = "Run `atlas plugin install --host claude` to add it."
 _CURSOR_FIX = "Run `atlas plugin install --host cursor` to add it."
 _UNREADABLE = "Heliopause couldn't read {name}'s hook file ({file}), so its hooks aren't listed."
 _REPO = (
@@ -79,7 +80,9 @@ def _missing(lab, home, _run) -> dict | None:
         if tool in ours:
             continue
         line = _MISSING.format(name=_name(tool))
-        if tool == "cursor":
+        if tool == "claude-code":
+            line = f"{line} {_CLAUDE_FIX}"
+        elif tool == "cursor":
             line = f"{line} {_CURSOR_FIX}"
         return {
             "kind": "hook_missing",

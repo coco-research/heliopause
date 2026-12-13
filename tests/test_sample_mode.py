@@ -257,6 +257,36 @@ def test_reexec_error_not_masked_by_cleanup_error(tmp_path: Path, monkeypatch) -
     assert cleanup_calls == [drop_dir]
 
 
+def test_api_now_reports_mode_in_sample_and_own(tmp_path: Path) -> None:
+    home, tmp_dir, logs = tmp_path / "home", tmp_path / "tmp", tmp_path / "logs"
+    for p in (home, tmp_dir, logs):
+        p.mkdir()
+    with _spawn_up(home, tmp_dir, logs) as (_proc, port):
+        code, now_own = _req(port, "GET", "/api/now")
+        assert code == 200 and now_own.get("mode") == "own"
+        code, body = _req(port, "POST", "/api/mode/sample", b"{}", headers=_gate(port))
+        assert code == 202 and body.get("mode") == "sample"
+        _wait_mode(port, "sample")
+        code, now_sample = _req(port, "GET", "/api/now")
+        assert code == 200 and now_sample.get("mode") == "sample"
+
+
+def test_orig_argv_for_keeps_start_route(monkeypatch) -> None:
+    import atlas.__main__ as main_mod
+
+    monkeypatch.setattr(sys, "argv", ["/x/atlas/__main__.py"])
+
+    monkeypatch.setattr(sys, "orig_argv", ["python3", "-B", "-m", "atlas", "up"], raising=False)
+    clone_argv = main_mod._orig_argv_for(["up"])
+    assert clone_argv[1:3] == ["-B", "-m"]
+    assert clone_argv[3] == "atlas"
+
+    monkeypatch.setattr(sys, "orig_argv", ["python3", "-B", "-m", "heliopause", "up"], raising=False)
+    launcher_argv = main_mod._orig_argv_for(["up"])
+    assert launcher_argv[1:3] == ["-B", "-m"]
+    assert launcher_argv[3] == "heliopause"
+
+
 def test_wait_mode_retries_incomplete_read(monkeypatch: pytest.MonkeyPatch) -> None:
     from http.client import IncompleteRead
 

@@ -29,6 +29,22 @@
     ensureCss("/views/welcome.css");
     var sampleError = "";
     var busy = false;
+    var startCmd = "heliopause up";
+    var startSpan = null;
+    var dead = false;
+
+    function shellQuote(arg) {
+      var s = String(arg);
+      return /^[A-Za-z0-9._\/~+-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'";
+    }
+    function formatStartCmd(data) {
+      var isLauncher = !data || data.launcher === true;
+      var cmd = isLauncher ? "heliopause up" : "python3 -B -m atlas up";
+      var port = data && typeof data.port === "number" && data.port > 0 ? String(data.port) : "";
+      if (port && port !== "4300") cmd += " --port " + port;
+      if (data && typeof data.lab === "string" && data.lab) cmd += " --lab " + shellQuote(data.lab);
+      return cmd;
+    }
 
     function openSample() {
       if (busy) return;
@@ -68,7 +84,8 @@
       own.appendChild(el("p", "verb", "Connect My Tools"));
       var ownDesc = el("p");
       ownDesc.appendChild(document.createTextNode("Scan for Claude Code, Codex or Cursor on this Mac and set up your own local company ("));
-      ownDesc.appendChild(el("span", "mono", "~/.heliopause"));
+      // ponytail: ceiling = shows the default ~/heliopause-lab even under a custom --lab; upgrade path = read the active lab path from /api/now.
+      ownDesc.appendChild(el("span", "mono", "~/heliopause-lab"));
       ownDesc.appendChild(document.createTextNode(")."));
       own.appendChild(ownDesc);
       own.appendChild(btn("Start Setup Wizard", "btn", "start-setup", startSetup));
@@ -101,7 +118,8 @@
 
       var note = el("p", "note");
       note.appendChild(document.createTextNode("You started this with "));
-      note.appendChild(el("span", "mono", "python3 -B -m atlas up"));
+      startSpan = el("span", "mono", startCmd);
+      note.appendChild(startSpan);
       note.appendChild(document.createTextNode(". If you already use "));
       note.appendChild(el("span", "mono", "atlas"));
       note.appendChild(document.createTextNode(" and "));
@@ -111,6 +129,14 @@
     }
 
     paint();
+    root._hpStop = function () { dead = true; };
+    if (ctx && typeof ctx.api === "function") {
+      ctx.api("/api/now").then(function (data) {
+        if (dead || !data) return;
+        startCmd = formatStartCmd(data);
+        if (startSpan) startSpan.textContent = startCmd;
+      }, function () {});
+    }
   }
 
   HP.views.welcome = { title: "Welcome", render: render };
