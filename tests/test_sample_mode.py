@@ -276,12 +276,12 @@ def test_orig_argv_for_keeps_start_route(monkeypatch) -> None:
 
     monkeypatch.setattr(sys, "argv", ["/x/atlas/__main__.py"])
 
-    monkeypatch.setattr(sys, "orig_argv", ["python3", "-B", "-m", "atlas", "up"])
+    monkeypatch.setattr(sys, "orig_argv", ["python3", "-B", "-m", "atlas", "up"], raising=False)
     clone_argv = main_mod._orig_argv_for(["up"])
     assert clone_argv[1:3] == ["-B", "-m"]
     assert clone_argv[3] == "atlas"
 
-    monkeypatch.setattr(sys, "orig_argv", ["python3", "-B", "-m", "heliopause", "up"])
+    monkeypatch.setattr(sys, "orig_argv", ["python3", "-B", "-m", "heliopause", "up"], raising=False)
     launcher_argv = main_mod._orig_argv_for(["up"])
     assert launcher_argv[1:3] == ["-B", "-m"]
     assert launcher_argv[3] == "heliopause"
