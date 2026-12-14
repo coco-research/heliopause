@@ -25,13 +25,19 @@ def _read_rows(repo: Path) -> List[Dict[str, str]]:
     if not raw:
         return []
     rows: List[Dict[str, str]] = []
-    for line in raw.decode("utf-8").splitlines():
-        text = line.strip()
-        if not text:
+    for lineno, raw_line in enumerate(raw.splitlines(), start=1):
+        if not raw_line.strip():
             continue
-        item = json.loads(text)
-        if isinstance(item, dict):
-            rows.append(item)
+        try:
+            text = raw_line.decode("utf-8").strip()
+            item = json.loads(text)
+        except (UnicodeDecodeError, ValueError):
+            print(f"heliopause loop found: skipping corrupt line {lineno} in {FOUND_REL}", file=sys.stderr)
+            continue
+        if not isinstance(item, dict):
+            print(f"heliopause loop found: skipping corrupt line {lineno} in {FOUND_REL}", file=sys.stderr)
+            continue
+        rows.append(item)
     return rows
 
 
@@ -76,6 +82,8 @@ def add_miss(
     clean = miss.strip()
     if not clean:
         raise ValueError("miss text cannot be empty")
+    # ponytail: ceiling = single-user CLI (two adds at the same moment can take the same id);
+    # upgrade path = check the id after the append.
     rows = _read_rows(repo)
     record = {
         "id": _next_id(rows),
@@ -179,14 +187,3 @@ def run_close(argv: Optional[List[str]] = None) -> int:
         return 2
     print(f"{rec['id']} closed")
     return 0
-
-
-def run_loop_cli(argv: Optional[List[str]] = None) -> int:
-    args = list(argv or [])
-    if not args or args[0] in ("-h", "--help"):
-        print("heliopause loop subcommands: found (add, close, list)")
-        return 0
-    if args[0] == "found":
-        return run_found(args[1:])
-    print(f"heliopause loop: unknown subcommand {args[0]!r} (expected: found)", file=sys.stderr)
-    return 2

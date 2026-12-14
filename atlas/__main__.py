@@ -719,9 +719,9 @@ def main(argv: list[str] | None = None, prog: str = "heliopause") -> None:
         print(Path(__file__).resolve().parent.parent / "demo" / "generic")
         return
     if args_list and args_list[0] == "loop":
-        from atlas import found
+        from atlas import loop
 
-        raise SystemExit(found.run_loop_cli(args_list[1:]))
+        raise SystemExit(loop.run_cli(args_list[1:]))
     if args_list and args_list[0] == "init":
         from atlas import init
 
