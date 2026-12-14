@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-import harness
 from atlas import found, labfs, loop
 
+_PKG_ROOT = Path(__file__).resolve().parents[1]
 TURNS_REL = ".heliopause/turns.jsonl"
 RSI_OFF_REL = ".heliopause/RSI.OFF"
 WORKTREES_REL = ".heliopause/worktrees"
+_EXIT_OUTCOME = {0: "ok", 75: "busy", 77: "not_signed_in", 124: "timeout", 127: "harness_missing"}
 
 
 def _utc_now() -> str:
@@ -86,6 +88,26 @@ def _commit_if_dirty(wt: Path, turn_num: int, miss_id: str) -> bool:
     return True
 
 
+def _run_harness_cli(
+    agent: str, prompt: str, wt: Path, timeout_s: float, model: Optional[str],
+) -> Tuple[str, int]:
+    cmd = [sys.executable, "-B", "-m", "harness", "run", "--name", agent, "--cwd", str(wt), "--timeout", str(timeout_s)]
+    if model:
+        cmd.extend(["--model", model])
+    if agent == "cursor":
+        cmd.append("--force")
+    existing = os.environ.get("PYTHONPATH", "")
+    py_path = f"{_PKG_ROOT}{os.pathsep}{existing}" if existing else str(_PKG_ROOT)
+    env = {**os.environ, "PYTHONPATH": py_path, "PYTHONDONTWRITEBYTECODE": "1"}
+    proc = subprocess.run(cmd, input=prompt, env=env, capture_output=True, text=True, timeout=timeout_s + 15.0)
+    outcome = _EXIT_OUTCOME.get(proc.returncode, "error")
+    for line in proc.stderr.splitlines():
+        if line.startswith("outcome: "):
+            outcome = line[len("outcome: "):].strip() or outcome
+            break
+    return outcome, proc.returncode
+
+
 def run_turn(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="heliopause loop turn", description="Run one held-out improvement turn.")
     parser.add_argument("--repo", default=".")
@@ -135,12 +157,12 @@ def run_turn(argv: Optional[List[str]] = None) -> int:
     after: Optional[float] = None
     diff_summary = ""
     try:
-        result = harness.run(agent, miss["miss"], str(wt), timeout_s, model=args.model, force=(agent == "cursor"))
-        steps.append({"step": "agent", "agent": agent, "outcome": result.outcome, "exit_code": result.exit_code})
+        outcome, agent_rc = _run_harness_cli(agent, miss["miss"], wt, timeout_s, args.model)
+        steps.append({"step": "agent", "agent": agent, "outcome": outcome, "exit_code": agent_rc})
         if (wt / held_out).exists():
             reason = "held_out_modified"
-        elif result.outcome != "ok":
-            reason = f"agent_{result.outcome}"
+        elif outcome != "ok":
+            reason = f"agent_{outcome}"
         else:
             diff_summary = _diff_stat(wt)
             _git(wt, "sparse-checkout", "disable")
