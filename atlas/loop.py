@@ -25,7 +25,7 @@ _PYTEST_PASSED_RE = re.compile(r"(?<![A-Za-z0-9_.])(\d+)\s+passed\b")
 
 def _render_template(template: str, held_out: str) -> str:
     if template == "pytest":
-        return f"pytest -q {shlex.quote(held_out)}"
+        return f"pytest -q {shlex.quote(held_out)} || [ $? -eq 1 ]"
     if template == "shell":
         return f"sh {shlex.quote(f'{held_out}/score.sh')}"
     if template == "grep":

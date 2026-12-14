@@ -286,3 +286,33 @@ def test_compute_seal_skips_ds_store(tmp_path: Path) -> None:
     after = _run_cli(home, repo, "loop", "score", "--json")
     assert after.returncode == 0, after.stderr
     assert json.loads(after.stdout)["score"] == 4.0
+
+
+def test_pytest_template_scores_passed_count_when_some_tests_fail(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    held = repo / "tests" / "heldout"
+    (held / "test_mixed.py").write_text(
+        "def test_pass_one():\n"
+        "    assert 1 + 1 == 2\n\n"
+        "def test_pass_two():\n"
+        "    assert 2 + 2 == 4\n\n"
+        "def test_fail_one():\n"
+        "    assert 1 == 2\n",
+        encoding="utf-8",
+    )
+    res = _run_cli(home, repo, "loop", "init", "--template", "pytest", "--held-out", "tests/heldout")
+    assert res.returncode == 0, res.stderr
+    cfg = json.loads((repo / ".heliopause" / "loop.json").read_text(encoding="utf-8"))
+    assert cfg["last_score"] == 2.0
+
+    scored = _run_cli(home, repo, "loop", "score", "--json")
+    assert scored.returncode == 0, scored.stderr
+    assert json.loads(scored.stdout)["score"] == 2.0
+
+
+def test_pytest_template_still_fails_on_syntax_error(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    held = repo / "tests" / "heldout"
+    (held / "test_broken.py").write_text("def test_syntax_error(:\n    pass\n", encoding="utf-8")
+    res = _run_cli(home, repo, "loop", "init", "--template", "pytest", "--held-out", "tests/heldout")
+    assert res.returncode != 0
