@@ -5,8 +5,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
+import shlex
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -15,21 +18,66 @@ from typing import Dict, List, Optional, Tuple
 from atlas import labfs
 
 CONFIG_REL = ".heliopause/loop.json"
-_TEMPLATES = {
-    "pytest": "pytest -q {held_out}",
-    "shell": "sh {held_out}/score.sh",
-    "grep": "grep -c '^PASS' {held_out}/results.txt",
-}
+_TEMPLATES = ("pytest", "shell", "grep")
 _NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_.])[-+]?\d+(?:\.\d+)?(?![A-Za-z0-9_.])")
 
 
-def _norm_held_out(raw: str) -> str:
-    return "/".join(labfs.parts_of(raw.strip().rstrip("/")))
+def _render_template(template: str, held_out: str) -> str:
+    if template == "pytest":
+        return f"pytest -q {shlex.quote(held_out)}"
+    if template == "shell":
+        return f"sh {shlex.quote(f'{held_out}/score.sh')}"
+    if template == "grep":
+        return f"grep -c '^PASS' {shlex.quote(f'{held_out}/results.txt')}"
+    raise ValueError(f"unknown template: {template}")
 
 
-def compute_seal(repo: Path, held_out: str) -> Dict[str, str]:
+def minutes_per_turn(cfg: Dict[str, object]) -> float:
+    budget = cfg.get("budget")
+    raw = budget.get("minutes_per_turn", 15) if isinstance(budget, dict) else 15
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return 15.0
+    val = float(raw)
+    return val if math.isfinite(val) and val > 0 else 15.0
+
+
+def _norm_held_out(raw: object) -> str:
+    if not isinstance(raw, str):
+        raise ValueError("held-out path must be a non-empty relative directory inside the repo")
+    cleaned = raw.strip()
+    if not cleaned or cleaned.startswith("/") or os.path.isabs(cleaned) or "\\" in cleaned:
+        raise ValueError(f"invalid held-out path: {raw!r} (must be a relative directory inside the repo)")
+    trimmed = cleaned.rstrip("/")
+    if not trimmed:
+        raise ValueError(f"invalid held-out path: {raw!r} (must be a relative directory inside the repo)")
+    try:
+        parts = labfs.parts_of(trimmed)
+    except labfs.Refused as err:
+        raise ValueError(f"invalid held-out path: {raw!r} ({err.why})") from err
+    if not parts:
+        raise ValueError(f"invalid held-out path: {raw!r} (must be a relative directory inside the repo)")
+    return "/".join(parts)
+
+
+def validate_held_out(repo: Path, raw: object) -> str:
+    norm = _norm_held_out(raw)
+    real_repo = labfs.real_root(repo)
+    cur = Path(real_repo)
+    for part in norm.split("/"):
+        cur = cur / part
+        if cur.is_symlink():
+            raise ValueError(f"held-out path contains symlink: {norm}")
+    if not cur.is_dir():
+        raise ValueError(f"held-out folder not found inside repo: {norm}")
+    real_target = os.path.realpath(os.fspath(cur))
+    if os.path.commonpath([real_repo, real_target]) != real_repo or real_target == real_repo:
+        raise ValueError(f"held-out path must stay inside the repo: {norm}")
+    return norm
+
+
+def compute_seal(repo: Path, held_out: object) -> Dict[str, str]:
     """Return sorted {posix_rel: sha256_hex} for every regular file under repo/held_out."""
-    norm = _norm_held_out(held_out)
+    norm = validate_held_out(repo, held_out)
     target = repo / norm
     if target.is_symlink() or not target.is_dir():
         raise FileNotFoundError(f"held-out folder not found: {norm}")
@@ -103,32 +151,59 @@ def run_score(
     if not isinstance(cmd, str) or not cmd.strip():
         return 2, None, "", "missing score_cmd in loop.json"
     if timeout_s is None:
-        budget = cfg.get("budget")
-        mins = budget.get("minutes_per_turn", 15) if isinstance(budget, dict) else 15
-        timeout_s = max(10.0, float(mins) * 60.0)
+        timeout_s = max(10.0, minutes_per_turn(cfg) * 60.0)
     env = os.environ.copy()
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     if extra_env:
         env.update(extra_env)
-    proc = subprocess.run(
-        ["/bin/sh", "-c", cmd], cwd=str(repo), env=env, capture_output=True, text=True, timeout=timeout_s,
+    proc = subprocess.Popen(
+        ["/bin/sh", "-c", cmd],
+        cwd=str(repo),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
     )
-    return proc.returncode, (parse_score(proc.stdout) if proc.returncode == 0 else None), proc.stdout, proc.stderr
+    try:
+        out, err = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired as exc:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except OSError:
+            pass
+        try:
+            out_raw, _ = proc.communicate(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            out_raw, _ = proc.communicate()
+        if out_raw is None:
+            out_raw = exc.stdout
+        out_text = out_raw.decode("utf-8", errors="replace") if isinstance(out_raw, bytes) else (out_raw or "")
+        return 124, None, out_text, f"score command timed out after {timeout_s:g}s"
+    return proc.returncode, (parse_score(out) if proc.returncode == 0 else None), out, err
 
 
 def run_init(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="heliopause loop init", description="Configure a repo improvement loop.")
     parser.add_argument("--repo", default=".")
     parser.add_argument("--score-cmd", default=None)
-    parser.add_argument("--template", choices=tuple(_TEMPLATES), default=None)
+    parser.add_argument("--template", choices=_TEMPLATES, default=None)
     parser.add_argument("--held-out", required=True)
     parser.add_argument("--turns-per-day", type=int, default=1)
     parser.add_argument("--minutes-per-turn", type=int, default=15)
     parser.add_argument("--agent", choices=("claude", "cursor"), default="claude")
     args = parser.parse_args(argv)
     repo = Path(args.repo).expanduser().resolve()
-    held_out = _norm_held_out(args.held_out)
-    score_cmd = args.score_cmd or (_TEMPLATES[args.template].format(held_out=held_out) if args.template else None)
+    try:
+        held_out = validate_held_out(repo, args.held_out)
+    except (OSError, ValueError) as err:
+        print(f"heliopause loop init: {err}", file=sys.stderr)
+        return 1
+    score_cmd = args.score_cmd or (_render_template(args.template, held_out) if args.template else None)
     if not score_cmd:
         print("heliopause loop init: pass --score-cmd or --template", file=sys.stderr)
         return 2
@@ -167,7 +242,7 @@ def run_seal(argv: Optional[List[str]] = None) -> int:
     repo = Path(args.repo).expanduser().resolve()
     try:
         cfg = load_config(repo)
-        held_out = str(cfg.get("held_out", ""))
+        held_out = validate_held_out(repo, cfg.get("held_out"))
         files = compute_seal(repo, held_out)
     except (OSError, ValueError) as err:
         print(f"heliopause loop seal: {err}", file=sys.stderr)
