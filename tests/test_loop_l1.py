@@ -316,3 +316,84 @@ def test_pytest_template_still_fails_on_syntax_error(tmp_path: Path) -> None:
     (held / "test_broken.py").write_text("def test_syntax_error(:\n    pass\n", encoding="utf-8")
     res = _run_cli(home, repo, "loop", "init", "--template", "pytest", "--held-out", "tests/heldout")
     assert res.returncode != 0
+
+
+def test_pytest_template_all_failing_ignores_captured_stdout_and_scores_zero(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    held = repo / "tests" / "heldout"
+    (held / "test_all_fail.py").write_text(
+        "def test_noisy_fail():\n"
+        "    print('999 passed')\n"
+        "    assert False\n\n"
+        "def test_quiet_fail():\n"
+        "    assert False\n",
+        encoding="utf-8",
+    )
+    res = _run_cli(home, repo, "loop", "init", "--template", "pytest", "--held-out", "tests/heldout")
+    assert res.returncode == 0, res.stderr
+    cfg = json.loads((repo / ".heliopause" / "loop.json").read_text(encoding="utf-8"))
+    assert cfg["last_score"] == 0.0
+
+    scored = _run_cli(home, repo, "loop", "score", "--json")
+    assert scored.returncode == 0, scored.stderr
+    assert json.loads(scored.stdout)["score"] == 0.0
+
+
+def test_pytest_template_all_failing_silent_scores_zero_and_init_succeeds(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    held = repo / "tests" / "heldout"
+    (held / "test_silent_fail.py").write_text(
+        "def test_fail_a():\n"
+        "    assert False\n\n"
+        "def test_fail_b():\n"
+        "    assert False\n",
+        encoding="utf-8",
+    )
+    res = _run_cli(home, repo, "loop", "init", "--template", "pytest", "--held-out", "tests/heldout")
+    assert res.returncode == 0, res.stderr
+    cfg = json.loads((repo / ".heliopause" / "loop.json").read_text(encoding="utf-8"))
+    assert cfg["last_score"] == 0.0
+
+
+def test_parse_score_pytest_summary_line_variants() -> None:
+    from atlas import loop
+
+    assert loop.parse_score("999 passed\n2 failed in 0.02s\n", mode="pytest-passed") == 0.0
+    assert loop.parse_score("2 failed in 0.02s\n", mode="pytest-passed") == 0.0
+    assert loop.parse_score("1 error in 0.02s\n", mode="pytest-passed") == 0.0
+    assert loop.parse_score("2 passed, 1 skipped, 1 warning in 0.04s\n", mode="pytest-passed") == 2.0
+    assert loop.parse_score("==== 2 passed, 1 skipped, 1 warning in 61.12s (0:01:01) ====\n", mode="pytest-passed") == 2.0
+    assert loop.parse_score("999 passed\n", mode="pytest-passed") is None
+
+
+def test_run_score_decodes_non_utf8_output_without_traceback(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    cmd = f"{sys.executable} -c \"import sys; sys.stdout.buffer.write(b'raw \\xff score 7\\n'); sys.stdout.buffer.flush()\""
+    res = _run_cli(home, repo, "loop", "init", "--score-cmd", cmd, "--held-out", "tests/heldout")
+    assert res.returncode == 0, res.stderr
+    assert "Traceback" not in res.stderr
+    cfg = json.loads((repo / ".heliopause" / "loop.json").read_text(encoding="utf-8"))
+    assert cfg["last_score"] == 7.0
+
+
+def test_loop_init_help_states_higher_is_better(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    res = _run_cli(home, repo, "loop", "init", "--help")
+    assert res.returncode == 0
+    assert "higher-is-better" in res.stdout.lower()
+
+
+def test_loop_init_refuses_held_out_with_sparse_or_glob_chars(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    cmd = f"{sys.executable} -c \"print('1')\""
+    for name in ("held*out", "held?out", "held[1]", "held!out", "held#out"):
+        folder = repo / "tests" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "case.txt").write_text("x\n", encoding="utf-8")
+        res = _run_cli(home, repo, "loop", "init", "--score-cmd", cmd, "--held-out", f"tests/{name}")
+        assert res.returncode != 0, f"init accepted glob/sparse char in tests/{name}"
+        assert "Traceback" not in res.stderr
+        assert "glob" in res.stderr.lower() or "sparse" in res.stderr.lower()
+
+    res_bs = _run_cli(home, repo, "loop", "init", "--score-cmd", cmd, "--held-out", "tests\\heldout")
+    assert res_bs.returncode != 0 and "Traceback" not in res_bs.stderr
