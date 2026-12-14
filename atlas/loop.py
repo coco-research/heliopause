@@ -15,20 +15,12 @@ from typing import Dict, List, Optional, Tuple
 from atlas import labfs
 
 CONFIG_REL = ".heliopause/loop.json"
-LOOP_INIT_FLAGS = frozenset({
-    "--score-cmd", "--held-out", "--repo", "--turns-per-day",
-    "--minutes-per-turn", "--agent", "--loop", "--template",
-})
 _TEMPLATES = {
     "pytest": "pytest -q {held_out}",
     "shell": "sh {held_out}/score.sh",
     "grep": "grep -c '^PASS' {held_out}/results.txt",
 }
 _NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_.])[-+]?\d+(?:\.\d+)?(?![A-Za-z0-9_.])")
-
-
-def wants_loop_init(argv: List[str]) -> bool:
-    return any(tok == flag or tok.startswith(flag + "=") for tok in argv for flag in LOOP_INIT_FLAGS)
 
 
 def _norm_held_out(raw: str) -> str:
@@ -125,7 +117,7 @@ def run_score(
 
 
 def run_init(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="heliopause init", description="Configure a repo improvement loop.")
+    parser = argparse.ArgumentParser(prog="heliopause loop init", description="Configure a repo improvement loop.")
     parser.add_argument("--repo", default=".")
     parser.add_argument("--score-cmd", default=None)
     parser.add_argument("--template", choices=tuple(_TEMPLATES), default=None)
@@ -133,21 +125,20 @@ def run_init(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--turns-per-day", type=int, default=1)
     parser.add_argument("--minutes-per-turn", type=int, default=15)
     parser.add_argument("--agent", choices=("claude", "cursor"), default="claude")
-    parser.add_argument("--loop", action="store_true")
     args = parser.parse_args(argv)
     repo = Path(args.repo).expanduser().resolve()
     held_out = _norm_held_out(args.held_out)
     score_cmd = args.score_cmd or (_TEMPLATES[args.template].format(held_out=held_out) if args.template else None)
     if not score_cmd:
-        print("heliopause init: pass --score-cmd or --template", file=sys.stderr)
+        print("heliopause loop init: pass --score-cmd or --template", file=sys.stderr)
         return 2
     try:
         files = compute_seal(repo, held_out)
     except (OSError, ValueError) as err:
-        print(f"heliopause init: {err}", file=sys.stderr)
+        print(f"heliopause loop init: {err}", file=sys.stderr)
         return 1
     if not files:
-        print(f"heliopause init: held-out folder {held_out} has no files to seal", file=sys.stderr)
+        print(f"heliopause loop init: held-out folder {held_out} has no files to seal", file=sys.stderr)
         return 1
     cfg: Dict[str, object] = {
         "v": 1, "score_cmd": score_cmd, "held_out": held_out,
@@ -159,7 +150,7 @@ def run_init(argv: Optional[List[str]] = None) -> int:
     tail = _stderr_tail(err)
     if rc != 0 or score is None:
         msg = f"score command failed (exit {rc})" if rc != 0 else "score command printed no number"
-        print(f"heliopause init: {msg}", file=sys.stderr)
+        print(f"heliopause loop init: {msg}", file=sys.stderr)
         if tail:
             print(tail, file=sys.stderr)
         return rc if rc != 0 else 1
@@ -170,7 +161,7 @@ def run_init(argv: Optional[List[str]] = None) -> int:
 
 
 def run_seal(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="heliopause seal", description="Re-seal the held-out folder.")
+    parser = argparse.ArgumentParser(prog="heliopause loop seal", description="Re-seal the held-out folder.")
     parser.add_argument("--repo", default=".")
     args = parser.parse_args(argv)
     repo = Path(args.repo).expanduser().resolve()
@@ -179,10 +170,10 @@ def run_seal(argv: Optional[List[str]] = None) -> int:
         held_out = str(cfg.get("held_out", ""))
         files = compute_seal(repo, held_out)
     except (OSError, ValueError) as err:
-        print(f"heliopause seal: {err}", file=sys.stderr)
+        print(f"heliopause loop seal: {err}", file=sys.stderr)
         return 1
     if not files:
-        print(f"heliopause seal: held-out folder {held_out} has no files", file=sys.stderr)
+        print(f"heliopause loop seal: held-out folder {held_out} has no files", file=sys.stderr)
         return 1
     cfg["seal"] = {"algo": "sha256", "files": files}
     save_config(repo, cfg)
@@ -191,7 +182,7 @@ def run_seal(argv: Optional[List[str]] = None) -> int:
 
 
 def run_score_cmd(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="heliopause score", description="Verify seal and run score command.")
+    parser = argparse.ArgumentParser(prog="heliopause loop score", description="Verify seal and run score command.")
     parser.add_argument("--repo", default=".")
     parser.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args(argv)
@@ -199,11 +190,11 @@ def run_score_cmd(argv: Optional[List[str]] = None) -> int:
     try:
         cfg = load_config(repo)
     except (OSError, ValueError) as err:
-        print(f"heliopause score: {err}", file=sys.stderr)
+        print(f"heliopause loop score: {err}", file=sys.stderr)
         return 1
     ok, diffs = verify_seal(repo, cfg)
     if not ok:
-        print("heliopause score: broken held-out seal; run heliopause seal:", file=sys.stderr)
+        print("heliopause loop score: broken held-out seal; run heliopause loop seal:", file=sys.stderr)
         for line in diffs:
             print(f"  {line}", file=sys.stderr)
         return 2
@@ -211,9 +202,22 @@ def run_score_cmd(argv: Optional[List[str]] = None) -> int:
     if rc != 0 or score is None:
         tail = _stderr_tail(err)
         msg = f"command failed (exit {rc})" if rc != 0 else "command printed no number"
-        print(f"heliopause score: {msg}", file=sys.stderr)
+        print(f"heliopause loop score: {msg}", file=sys.stderr)
         if tail:
             print(tail, file=sys.stderr)
         return rc if rc != 0 else 1
     print(json.dumps({"score": score, "seal_ok": True, "exit_code": rc}) if args.as_json else f"{score:g}")
     return 0
+
+
+def run_cli(argv: Optional[List[str]] = None) -> int:
+    args = list(argv or [])
+    cmds = {"init": run_init, "seal": run_seal, "score": run_score_cmd}
+    if not args or args[0] in ("-h", "--help"):
+        print("heliopause loop subcommands: " + ", ".join(cmds))
+        return 0
+    fn = cmds.get(args[0])
+    if fn is None:
+        print(f"heliopause loop: unknown subcommand {args[0]!r} (expected: {', '.join(cmds)})", file=sys.stderr)
+        return 2
+    return fn(args[1:])
