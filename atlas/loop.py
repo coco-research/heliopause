@@ -19,8 +19,11 @@ from atlas import labfs
 
 CONFIG_REL = ".heliopause/loop.json"
 _TEMPLATES = ("pytest", "shell", "grep")
+_FORBIDDEN_HELD_OUT_CHARS = frozenset("*?[]!#\\")
 _NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_.])[-+]?\d+(?:\.\d+)?(?![A-Za-z0-9_.])")
+_PYTEST_SUMMARY_RE = re.compile(r"\bin\s+\d+(?:\.\d+)?s(?:\s+\(\d+:\d{2}:\d{2}\))?$")
 _PYTEST_PASSED_RE = re.compile(r"(?<![A-Za-z0-9_.])(\d+)\s+passed\b")
+_PYTEST_FAILED_RE = re.compile(r"(?<![A-Za-z0-9_.])(\d+)\s+(?:failed|errors?)\b")
 
 
 def _render_template(template: str, held_out: str) -> str:
@@ -46,8 +49,13 @@ def _norm_held_out(raw: object) -> str:
     if not isinstance(raw, str):
         raise ValueError("held-out path must be a non-empty relative directory inside the repo")
     cleaned = raw.strip()
-    if not cleaned or cleaned.startswith("/") or os.path.isabs(cleaned) or "\\" in cleaned:
+    if not cleaned or cleaned.startswith("/") or os.path.isabs(cleaned):
         raise ValueError(f"invalid held-out path: {raw!r} (must be a relative directory inside the repo)")
+    bad = sorted(ch for ch in _FORBIDDEN_HELD_OUT_CHARS if ch in cleaned)
+    if bad:
+        raise ValueError(
+            f"invalid held-out path: {raw!r} (must not contain sparse-checkout or glob characters: {' '.join(bad)})"
+        )
     trimmed = cleaned.rstrip("/")
     if not trimmed:
         raise ValueError(f"invalid held-out path: {raw!r} (must be a relative directory inside the repo)")
@@ -132,10 +140,31 @@ def verify_seal(repo: Path, cfg: Dict[str, object]) -> Tuple[bool, List[str]]:
     return not diffs, diffs
 
 
+def _parse_pytest_passed(output: str) -> Optional[float]:
+    # ponytail: ceiling = candidate code runs inside the pytest process, so a hostile candidate can
+    # still print a fake summary after the real one (the seal protects the test files, not the runner);
+    # upgrade path = run candidate code in a separate process or read a pytest report from a private fd.
+    summary: Optional[str] = None
+    for raw_line in reversed(output.splitlines()):
+        candidate = raw_line.strip().strip("=").strip()
+        if not candidate:
+            continue
+        if _PYTEST_SUMMARY_RE.search(candidate):
+            summary = candidate
+            break
+    if summary is None:
+        return None
+    passed = _PYTEST_PASSED_RE.search(summary)
+    if passed:
+        return float(passed.group(1))
+    if _PYTEST_FAILED_RE.search(summary):
+        return 0.0
+    return None
+
+
 def parse_score(output: str, mode: Optional[str] = None) -> Optional[float]:
     if mode == "pytest-passed":
-        matches = _PYTEST_PASSED_RE.findall(output)
-        return float(matches[-1]) if matches else None
+        return _parse_pytest_passed(output)
     matches = _NUMBER_RE.findall(output)
     return float(matches[-1]) if matches else None
 
@@ -167,6 +196,8 @@ def run_score(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         start_new_session=True,
     )
     try:
@@ -208,9 +239,12 @@ def run_score(
 
 
 def run_init(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="heliopause loop init", description="Configure a repo improvement loop.")
+    parser = argparse.ArgumentParser(
+        prog="heliopause loop init",
+        description="Configure a repo improvement loop (higher-is-better score).",
+    )
     parser.add_argument("--repo", default=".")
-    parser.add_argument("--score-cmd", default=None)
+    parser.add_argument("--score-cmd", default=None, help="shell command that prints a higher-is-better score")
     parser.add_argument("--template", choices=_TEMPLATES, default=None)
     parser.add_argument("--held-out", required=True)
     parser.add_argument("--turns-per-day", type=int, default=1)
