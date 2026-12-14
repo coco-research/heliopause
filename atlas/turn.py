@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -16,7 +17,6 @@ from atlas import found, labfs, loop
 _PKG_ROOT = Path(__file__).resolve().parents[1]
 TURNS_REL = ".heliopause/turns.jsonl"
 RSI_OFF_REL = ".heliopause/RSI.OFF"
-WORKTREES_REL = ".heliopause/worktrees"
 _EXIT_OUTCOME = {0: "ok", 75: "busy", 77: "not_signed_in", 124: "timeout", 127: "harness_missing"}
 
 
@@ -40,12 +40,33 @@ def _append_turn(repo: Path, record: Dict[str, object]) -> None:
     labfs.append(repo, TURNS_REL, (json.dumps(record, sort_keys=True) + "\n").encode("utf-8"), 0o644)
 
 
+def _last_kept_score(repo: Path, cfg: Dict[str, object]) -> Optional[float]:
+    raw = labfs.read(repo, TURNS_REL)
+    if raw:
+        for line in reversed(raw.decode("utf-8").splitlines()):
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                row = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("decision") == "kept":
+                val = row.get("after")
+                if not isinstance(val, bool) and isinstance(val, (int, float)):
+                    return float(val)
+    prev = cfg.get("last_score")
+    if not isinstance(prev, bool) and isinstance(prev, (int, float)):
+        return float(prev)
+    return None
+
+
 def _measure_baseline(repo: Path, cfg: Dict[str, object]) -> Tuple[int, Optional[float], List[Dict[str, object]]]:
     steps: List[Dict[str, object]] = []
     rc1, s1, _out1, _err1 = loop.run_score(repo, cfg)
     steps.append({"step": "measure", "run": 1, "score": s1, "exit_code": rc1})
-    prev = cfg.get("last_score")
-    flaky = rc1 != 0 or s1 is None or (isinstance(prev, (int, float)) and s1 != float(prev))
+    prev = _last_kept_score(repo, cfg)
+    flaky = rc1 != 0 or s1 is None or (prev is not None and s1 != prev)
     if flaky:
         rc2, s2, _out2, _err2 = loop.run_score(repo, cfg)
         steps.append({"step": "rescore", "run": 2, "of": 2, "score": s2, "exit_code": rc2})
@@ -54,13 +75,19 @@ def _measure_baseline(repo: Path, cfg: Dict[str, object]) -> Tuple[int, Optional
 
 
 def _make_worktree(repo: Path, branch: str, turn_num: int, held_out: str) -> Path:
-    labfs.makedirs(repo, WORKTREES_REL, 0o700)
-    wt = repo / WORKTREES_REL / f"turn-{turn_num}"
-    _git(repo, "config", "extensions.worktreeConfig", "true")
-    _git(repo, "worktree", "add", "--no-checkout", "-b", branch, str(wt), "HEAD")
-    _git(wt, "sparse-checkout", "init", "--no-cone")
-    _git(wt, "sparse-checkout", "set", "--no-cone", "/*", f"!/{held_out}/", f"!/{held_out}")
-    _git(wt, "checkout", "HEAD")
+    # ponytail: if the held-out files are committed, the agent can still read them through
+    # git objects (`git show HEAD:<path>`). Upgrade path: keep held-out untracked and sealed
+    # by hash only.
+    wt = Path(tempfile.mkdtemp(prefix=f"heliopause-turn-")).resolve()
+    try:
+        _git(repo, "config", "extensions.worktreeConfig", "true")
+        _git(repo, "worktree", "add", "--no-checkout", "-b", branch, str(wt), "HEAD")
+        _git(wt, "sparse-checkout", "init", "--no-cone")
+        _git(wt, "sparse-checkout", "set", "--no-cone", "/*", f"!/{held_out}/", f"!/{held_out}")
+        _git(wt, "checkout", "HEAD")
+    except Exception:
+        _cleanup_worktree(repo, wt, branch, delete_branch=True)
+        raise
     return wt
 
 
@@ -99,7 +126,10 @@ def _run_harness_cli(
     existing = os.environ.get("PYTHONPATH", "")
     py_path = f"{_PKG_ROOT}{os.pathsep}{existing}" if existing else str(_PKG_ROOT)
     env = {**os.environ, "PYTHONPATH": py_path, "PYTHONDONTWRITEBYTECODE": "1"}
-    proc = subprocess.run(cmd, input=prompt, env=env, capture_output=True, text=True, timeout=timeout_s + 15.0)
+    try:
+        proc = subprocess.run(cmd, input=prompt, env=env, capture_output=True, text=True, timeout=timeout_s + 15.0)
+    except subprocess.TimeoutExpired:
+        return "timeout", 124
     outcome = _EXIT_OUTCOME.get(proc.returncode, "error")
     for line in proc.stderr.splitlines():
         if line.startswith("outcome: "):
@@ -147,8 +177,7 @@ def run_turn(argv: Optional[List[str]] = None) -> int:
 
     held_out = str(cfg["held_out"])
     agent = args.agent or str(cfg.get("agent") or "claude")
-    budget = cfg.get("budget") if isinstance(cfg.get("budget"), dict) else {}
-    timeout_s = args.timeout or max(10.0, float(budget.get("minutes_per_turn", 15)) * 60.0)
+    timeout_s = args.timeout or max(10.0, loop.minutes_per_turn(cfg) * 60.0)
     turn_num = _next_turn_number(repo)
     branch = f"heliopause/turn-{turn_num}"
     wt = _make_worktree(repo, branch, turn_num, held_out)
@@ -198,8 +227,6 @@ def run_turn(argv: Optional[List[str]] = None) -> int:
             evidence=f"kept {branch}: score {before:g} -> {after:g} ({delta:+g})",
             closed_by="turn",
         )
-        cfg["last_score"] = after
-        loop.save_config(repo, cfg)
     print(json.dumps(record) if args.as_json else f"turn {turn_num}: {record['decision']} ({reason})")
     return 0
 
@@ -216,8 +243,6 @@ def run_loop_cli(argv: Optional[List[str]] = None) -> int:
     if not args or args[0] in ("-h", "--help"):
         print("heliopause loop subcommands: " + ", ".join(cmds))
         return 0
-    if args[0] == "close":
-        return found.run_close(args[1:])
     fn = cmds.get(args[0])
     if fn is None:
         print(f"heliopause loop: unknown subcommand {args[0]!r} (expected: {', '.join(cmds)})", file=sys.stderr)
