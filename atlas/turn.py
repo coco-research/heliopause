@@ -28,12 +28,20 @@ def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
     return subprocess.run(["git", "-C", str(cwd), *args], check=check, capture_output=True, text=True)
 
 
+def _branch_exists(repo: Path, branch: str) -> bool:
+    return _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0
+
+
 def _next_turn_number(repo: Path) -> int:
     raw = labfs.read(repo, TURNS_REL)
     if not raw:
-        return 1
-    lines = [line for line in raw.decode("utf-8").splitlines() if line.strip()]
-    return len(lines) + 1
+        n = 1
+    else:
+        lines = [line for line in raw.decode("utf-8").splitlines() if line.strip()]
+        n = len(lines) + 1
+    while _branch_exists(repo, f"heliopause/turn-{n}"):
+        n += 1
+    return n
 
 
 def _append_turn(repo: Path, record: Dict[str, object]) -> None:
@@ -78,15 +86,17 @@ def _make_worktree(repo: Path, branch: str, turn_num: int, held_out: str) -> Pat
     # ponytail: if the held-out files are committed, the agent can still read them through
     # git objects (`git show HEAD:<path>`). Upgrade path: keep held-out untracked and sealed
     # by hash only.
-    wt = Path(tempfile.mkdtemp(prefix=f"heliopause-turn-")).resolve()
+    wt = Path(tempfile.mkdtemp(prefix="heliopause-turn-")).resolve()
+    branch_created = False
     try:
         _git(repo, "config", "extensions.worktreeConfig", "true")
         _git(repo, "worktree", "add", "--no-checkout", "-b", branch, str(wt), "HEAD")
+        branch_created = True
         _git(wt, "sparse-checkout", "init", "--no-cone")
         _git(wt, "sparse-checkout", "set", "--no-cone", "/*", f"!/{held_out}/", f"!/{held_out}")
         _git(wt, "checkout", "HEAD")
     except Exception:
-        _cleanup_worktree(repo, wt, branch, delete_branch=True)
+        _cleanup_worktree(repo, wt, branch, delete_branch=branch_created)
         raise
     return wt
 
@@ -94,6 +104,7 @@ def _make_worktree(repo: Path, branch: str, turn_num: int, held_out: str) -> Pat
 def _cleanup_worktree(repo: Path, wt: Path, branch: str, *, delete_branch: bool) -> None:
     _git(repo, "worktree", "remove", "--force", str(wt), check=False)
     _git(repo, "worktree", "prune", check=False)
+    labfs.rmdir(wt.parent, wt.name)
     if delete_branch:
         _git(repo, "branch", "-D", branch, check=False)
 

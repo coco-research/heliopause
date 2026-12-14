@@ -249,6 +249,55 @@ def test_turn_flaky_baseline_records_rescore_step(tmp_path: Path) -> None:
     assert any(step.get("step") == "rescore" and step.get("run") == 2 and step.get("of") == 2 for step in rec["steps"])
 
 
+def test_turn_skips_existing_turn_branch_and_preserves_its_commit(tmp_path: Path) -> None:
+    home, repo = _setup_repo(tmp_path, _BASE_SCORE)
+    _git(repo, "checkout", "-b", "heliopause/turn-1")
+    (repo / "kept_work.txt").write_text("do not lose\n", encoding="utf-8")
+    _git(repo, "add", "kept_work.txt")
+    _git(repo, "commit", "-m", "prior kept work")
+    keep_sha = _git(repo, "rev-parse", "heliopause/turn-1")
+    _git(repo, "checkout", "main")
+
+    bins = tmp_path / "bin"
+    _make_fake_claude(bins, "Path('app.py').write_text('VALUE = 5\\n', encoding='utf-8')\n")
+    res = _cli(home, repo, bins, "loop", "turn", "--json")
+    assert res.returncode == 0, res.stderr
+    rec = json.loads(res.stdout)
+    assert rec["decision"] == "kept"
+    assert rec["turn"] == 2
+    assert rec["branch"] == "heliopause/turn-2"
+    assert _git(repo, "rev-parse", "--verify", "heliopause/turn-1") == keep_sha
+    assert _git(repo, "rev-parse", "--verify", "heliopause/turn-2") != keep_sha
+
+
+def test_make_worktree_collision_preserves_existing_branch_and_removes_empty_tempdir(tmp_path: Path, monkeypatch) -> None:
+    import pytest
+    from atlas import turn
+
+    _home, repo = _setup_repo(tmp_path, _BASE_SCORE)
+    _git(repo, "checkout", "-b", "heliopause/turn-1")
+    (repo / "kept_work.txt").write_text("precious\n", encoding="utf-8")
+    _git(repo, "add", "kept_work.txt")
+    _git(repo, "commit", "-m", "existing branch commit")
+    keep_sha = _git(repo, "rev-parse", "heliopause/turn-1")
+    _git(repo, "checkout", "main")
+
+    created_dirs: list[Path] = []
+    orig_mkdtemp = turn.tempfile.mkdtemp
+
+    def track_mkdtemp(*a, **kw):
+        d = orig_mkdtemp(*a, **kw)
+        created_dirs.append(Path(d).resolve())
+        return d
+
+    monkeypatch.setattr(turn.tempfile, "mkdtemp", track_mkdtemp)
+    with pytest.raises(subprocess.CalledProcessError):
+        turn._make_worktree(repo, "heliopause/turn-1", 1, "tests/heldout")
+
+    assert _git(repo, "rev-parse", "--verify", "heliopause/turn-1") == keep_sha
+    assert created_dirs and not created_dirs[0].exists()
+
+
 def test_py39_without_orig_argv_works(tmp_path: Path) -> None:
     home, repo = _setup_repo(tmp_path, _BASE_SCORE)
     env = {
