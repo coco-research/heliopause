@@ -78,12 +78,14 @@ def test_loop_unknown_subcommand_and_bare_close_refused(tmp_path: Path) -> None:
     id1 = _run_cli(home, repo, "loop", "found", "sample miss").stdout.strip()
     bad = _run_cli(home, repo, "loop", "bogus")
     assert bad.returncode == 2
-    assert "expected: found" in bad.stderr
+    assert "expected:" in bad.stderr and "found" in bad.stderr
+    assert "close" not in bad.stderr.split("expected:", 1)[1]
 
     bare_close = _run_cli(home, repo, "loop", "close", id1, "--evidence", "should fail")
     assert bare_close.returncode == 2
     assert "unknown subcommand" in bare_close.stderr
-    assert "expected: found" in bare_close.stderr
+    assert "expected:" in bare_close.stderr and "found" in bare_close.stderr
+    assert "close" not in bare_close.stderr.split("expected:", 1)[1]
 
 
 def test_py39_without_orig_argv_works(tmp_path: Path) -> None:
