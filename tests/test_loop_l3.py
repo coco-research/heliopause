@@ -292,7 +292,7 @@ def test_make_worktree_collision_preserves_existing_branch_and_removes_empty_tem
 
     monkeypatch.setattr(turn.tempfile, "mkdtemp", track_mkdtemp)
     with pytest.raises(subprocess.CalledProcessError):
-        turn._make_worktree(repo, "heliopause/turn-1", 1, "tests/heldout")
+        turn._make_worktree(repo, "heliopause/turn-1", "tests/heldout")
 
     assert _git(repo, "rev-parse", "--verify", "heliopause/turn-1") == keep_sha
     assert created_dirs and not created_dirs[0].exists()
@@ -318,3 +318,53 @@ def test_py39_without_orig_argv_works(tmp_path: Path) -> None:
     )
     res = subprocess.run([sys.executable, "-B", "-c", code], cwd=repo, env=env, capture_output=True, text=True, timeout=30)
     assert res.returncode == 0, res.stderr
+
+
+def test_loop_dispatcher_lists_all_five_and_removes_turn_run_loop_cli(tmp_path: Path) -> None:
+    from atlas import turn
+
+    home, repo = _setup_repo(tmp_path, _BASE_SCORE)
+    assert not hasattr(turn, "run_loop_cli")
+
+    help_res = _cli(home, repo, FAKE_HARNESS, "loop")
+    assert help_res.returncode == 0
+    for name in ("init", "seal", "score", "found", "turn"):
+        assert name in help_res.stdout
+
+    bad = _cli(home, repo, FAKE_HARNESS, "loop", "bogus")
+    assert bad.returncode == 2
+    assert "expected: init, seal, score, found, turn" in bad.stderr
+
+
+def test_turn_refuses_dirty_tracked_files_and_ignores_heliopause_dir(tmp_path: Path) -> None:
+    home, repo = _setup_repo(tmp_path, _BASE_SCORE)
+    bins = tmp_path / "bin"
+    wt_probe = tmp_path / "should_not_run.txt"
+    _make_fake_claude(
+        bins,
+        f"Path({str(wt_probe)!r}).write_text(str(Path.cwd()), encoding='utf-8')\n"
+        "Path('app.py').write_text('VALUE = 5\\n', encoding='utf-8')\n",
+    )
+    wt_before = _git(repo, "worktree", "list", "--porcelain")
+
+    # Modify a tracked file without committing it.
+    (repo / "app.py").write_text("VALUE = 0\n", encoding="utf-8")
+    res = _cli(home, repo, bins, "loop", "turn")
+    assert res.returncode == 1, f"expected exit 1, got {res.returncode}; stdout={res.stdout!r} stderr={res.stderr!r}"
+    assert "app.py" in res.stderr and "uncommitted" in res.stderr.lower()
+    assert not (repo / ".heliopause" / "turns.jsonl").exists()
+    assert not wt_probe.exists()
+    assert _git(repo, "worktree", "list", "--porcelain") == wt_before
+    assert _git(repo, "branch", "--list", "heliopause/turn-*") == ""
+
+    # Restore tracked file and commit .heliopause files, then dirty only .heliopause/found.jsonl: turn must proceed.
+    (repo / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
+    _git(repo, "add", ".heliopause")
+    _git(repo, "commit", "-m", "track loop files")
+    assert _cli(home, repo, bins, "loop", "found", "another miss").returncode == 0
+    assert ".heliopause/found.jsonl" in _git(repo, "status", "--porcelain", "--untracked-files=no")
+
+    ok = _cli(home, repo, bins, "loop", "turn", "--json")
+    assert ok.returncode == 0, ok.stderr
+    rec = json.loads(ok.stdout)
+    assert rec["decision"] == "kept" and rec["after"] == 5.0

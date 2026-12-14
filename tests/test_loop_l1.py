@@ -179,3 +179,110 @@ def test_py39_without_orig_argv_works(tmp_path: Path) -> None:
     )
     res = subprocess.run([sys.executable, "-B", "-c", code], cwd=repo, env=env, capture_output=True, text=True, timeout=20)
     assert res.returncode == 0, res.stderr
+
+
+def test_pytest_template_scores_passed_count_ignoring_skips_and_warnings(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    held = repo / "tests" / "heldout"
+    (held / "test_sample.py").write_text(
+        "import warnings\n"
+        "import pytest\n\n"
+        "def test_ok_one():\n"
+        "    assert 1 + 1 == 2\n\n"
+        "def test_ok_with_warning():\n"
+        "    warnings.warn('sample warning', UserWarning)\n"
+        "    assert True\n\n"
+        "@pytest.mark.skip(reason='not applicable')\n"
+        "def test_skipped():\n"
+        "    assert False\n",
+        encoding="utf-8",
+    )
+    res = _run_cli(home, repo, "loop", "init", "--template", "pytest", "--held-out", "tests/heldout")
+    assert res.returncode == 0, res.stderr
+    cfg = json.loads((repo / ".heliopause" / "loop.json").read_text(encoding="utf-8"))
+    assert cfg["last_score"] == 2.0
+    assert cfg.get("score_parse") == "pytest-passed"
+
+    scored = _run_cli(home, repo, "loop", "score", "--json")
+    assert scored.returncode == 0, scored.stderr
+    assert json.loads(scored.stdout)["score"] == 2.0
+
+
+def test_parse_score_pytest_passed_and_custom_default() -> None:
+    from atlas import loop
+
+    assert loop.parse_score("5 passed, 1 skipped in 0.12s", mode="pytest-passed") == 5.0
+    assert loop.parse_score("no tests ran in 0.01s", mode="pytest-passed") is None
+    assert loop.parse_score("1 skipped in 0.01s", mode="pytest-passed") is None
+    assert loop.parse_score("run 1: 10\nfinal: 42.5") == 42.5
+
+
+def test_run_score_bounds_communicate_after_sigkill(tmp_path: Path, monkeypatch) -> None:
+    from atlas import loop
+
+    _home, repo = _make_repo(tmp_path)
+    timeouts: list[object] = []
+
+    class StubProc:
+        pid = 999999
+
+        def __init__(self) -> None:
+            self.returncode = None
+            self.stdout = None
+            self.stderr = None
+
+        def communicate(self, timeout=None):
+            timeouts.append(timeout)
+            raise subprocess.TimeoutExpired(cmd=["/bin/sh", "-c", "stub"], timeout=timeout or 0, output="partial\n")
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(loop.subprocess, "Popen", lambda *a, **kw: StubProc())
+    monkeypatch.setattr(loop.os, "killpg", lambda pid, sig: None)
+
+    rc, score, out, err = loop.run_score(repo, {"score_cmd": "echo hi"}, timeout_s=1.0)
+    assert rc == 124
+    assert score is None
+    assert "partial" in out
+    assert "timed out" in err
+    assert len(timeouts) == 3 and all(isinstance(t, (int, float)) and t > 0 for t in timeouts)
+
+
+def test_missing_seal_message_names_loop_seal(tmp_path: Path) -> None:
+    from atlas import loop
+
+    _home, repo = _make_repo(tmp_path)
+    ok, diffs = loop.verify_seal(repo, {"held_out": "tests/heldout", "seal": {}})
+    assert not ok
+    assert any("heliopause loop seal" in line for line in diffs)
+    assert not any("run heliopause seal" in line for line in diffs)
+
+
+def test_grep_template_zero_matches_scores_zero_and_missing_file_fails(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    (repo / "tests" / "heldout" / "results.txt").write_text("FAIL one\nFAIL two\n", encoding="utf-8")
+
+    res = _run_cli(home, repo, "loop", "init", "--template", "grep", "--held-out", "tests/heldout")
+    assert res.returncode == 0, res.stderr
+    cfg = json.loads((repo / ".heliopause" / "loop.json").read_text(encoding="utf-8"))
+    assert cfg["last_score"] == 0.0
+
+    scored = _run_cli(home, repo, "loop", "score", "--json")
+    assert scored.returncode == 0, scored.stderr
+    assert json.loads(scored.stdout)["score"] == 0.0
+
+    (repo / "tests" / "heldout" / "results.txt").unlink()
+    missing = _run_cli(home, repo, "loop", "init", "--template", "grep", "--held-out", "tests/heldout")
+    assert missing.returncode != 0
+
+
+def test_compute_seal_skips_ds_store(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    cmd = f"{sys.executable} -c \"print('4')\""
+    assert _run_cli(home, repo, "loop", "init", "--score-cmd", cmd, "--held-out", "tests/heldout").returncode == 0
+
+    (repo / "tests" / "heldout" / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+    after = _run_cli(home, repo, "loop", "score", "--json")
+    assert after.returncode == 0, after.stderr
+    assert json.loads(after.stdout)["score"] == 4.0

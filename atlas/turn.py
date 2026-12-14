@@ -32,6 +32,32 @@ def _branch_exists(repo: Path, branch: str) -> bool:
     return _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0
 
 
+def _is_heliopause_path(path: str) -> bool:
+    cleaned = path.strip('"')
+    return cleaned == ".heliopause" or cleaned.startswith(".heliopause/")
+
+
+def _dirty_tracked_files(repo: Path) -> List[str]:
+    res = _git(repo, "status", "--porcelain", "--untracked-files=no", check=False)
+    if res.returncode != 0:
+        return []
+    dirty: List[str] = []
+    for line in res.stdout.splitlines():
+        if len(line) < 4:
+            continue
+        entry = line[3:]
+        if " -> " in entry:
+            old_path, new_path = entry.split(" -> ", 1)
+            if _is_heliopause_path(old_path) and _is_heliopause_path(new_path):
+                continue
+            dirty.append(new_path.strip('"'))
+            continue
+        if _is_heliopause_path(entry):
+            continue
+        dirty.append(entry.strip('"'))
+    return dirty
+
+
 def _next_turn_number(repo: Path) -> int:
     raw = labfs.read(repo, TURNS_REL)
     if not raw:
@@ -82,7 +108,7 @@ def _measure_baseline(repo: Path, cfg: Dict[str, object]) -> Tuple[int, Optional
     return rc1, s1, steps
 
 
-def _make_worktree(repo: Path, branch: str, turn_num: int, held_out: str) -> Path:
+def _make_worktree(repo: Path, branch: str, held_out: str) -> Path:
     # ponytail: if the held-out files are committed, the agent can still read them through
     # git objects (`git show HEAD:<path>`). Upgrade path: keep held-out untracked and sealed
     # by hash only.
@@ -181,6 +207,16 @@ def run_turn(argv: Optional[List[str]] = None) -> int:
         print("heliopause loop turn: no open misses in .heliopause/found.jsonl", file=sys.stderr)
         return 1
 
+    dirty = _dirty_tracked_files(repo)
+    if dirty:
+        shown = ", ".join(dirty[:5])
+        more = f" (+{len(dirty) - 5} more)" if len(dirty) > 5 else ""
+        print(
+            f"heliopause loop turn: tracked files have uncommitted changes ({shown}{more}); commit or stash them first",
+            file=sys.stderr,
+        )
+        return 1
+
     rc_before, before, steps = _measure_baseline(repo, cfg)
     if rc_before != 0 or before is None:
         print("heliopause loop turn: baseline score failed", file=sys.stderr)
@@ -191,7 +227,7 @@ def run_turn(argv: Optional[List[str]] = None) -> int:
     timeout_s = args.timeout or max(10.0, loop.minutes_per_turn(cfg) * 60.0)
     turn_num = _next_turn_number(repo)
     branch = f"heliopause/turn-{turn_num}"
-    wt = _make_worktree(repo, branch, turn_num, held_out)
+    wt = _make_worktree(repo, branch, held_out)
     kept = False
     reason = ""
     after: Optional[float] = None
@@ -240,22 +276,3 @@ def run_turn(argv: Optional[List[str]] = None) -> int:
         )
     print(json.dumps(record) if args.as_json else f"turn {turn_num}: {record['decision']} ({reason})")
     return 0
-
-
-def run_loop_cli(argv: Optional[List[str]] = None) -> int:
-    args = list(argv or [])
-    cmds = {
-        "init": loop.run_init,
-        "seal": loop.run_seal,
-        "score": loop.run_score_cmd,
-        "found": found.run_found,
-        "turn": run_turn,
-    }
-    if not args or args[0] in ("-h", "--help"):
-        print("heliopause loop subcommands: " + ", ".join(cmds))
-        return 0
-    fn = cmds.get(args[0])
-    if fn is None:
-        print(f"heliopause loop: unknown subcommand {args[0]!r} (expected: {', '.join(cmds)})", file=sys.stderr)
-        return 2
-    return fn(args[1:])

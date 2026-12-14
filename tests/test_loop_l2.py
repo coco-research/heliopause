@@ -106,3 +106,52 @@ def test_py39_without_orig_argv_works(tmp_path: Path) -> None:
     )
     res = subprocess.run([sys.executable, "-B", "-c", code], cwd=repo, env=env, capture_output=True, text=True, timeout=20)
     assert res.returncode == 0, res.stderr
+
+
+def test_loop_lists_init_seal_score_found_and_unknown_expected_names_all_four(tmp_path: Path) -> None:
+    from atlas import found
+
+    home, repo = _make_repo(tmp_path)
+    assert not hasattr(found, "run_loop_cli")
+
+    help_res = _run_cli(home, repo, "loop")
+    assert help_res.returncode == 0
+    for name in ("init", "seal", "score", "found"):
+        assert name in help_res.stdout
+
+    bad = _run_cli(home, repo, "loop", "bogus")
+    assert bad.returncode == 2
+    assert "expected:" in bad.stderr
+    expected_part = bad.stderr.split("expected:", 1)[1]
+    for name in ("init", "seal", "score", "found"):
+        assert name in expected_part
+
+
+def test_found_skips_corrupt_and_non_utf8_lines_with_stderr_warning(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    r1 = _run_cli(home, repo, "loop", "found", "add", "valid first miss")
+    assert r1.returncode == 0 and r1.stdout.strip() == "f-0001"
+
+    log = repo / ".heliopause" / "found.jsonl"
+    existing = log.read_bytes()
+    # Line 2: malformed JSON; Line 3: invalid UTF-8 bytes
+    log.write_bytes(existing + b"{broken json\n" + b"\xff\xfe bad bytes\n")
+
+    listed = _run_cli(home, repo, "loop", "found", "list", "--json")
+    assert listed.returncode == 0, listed.stderr
+    assert "Traceback" not in listed.stderr
+    warn_lines = [line for line in listed.stderr.splitlines() if line.strip()]
+    assert len(warn_lines) == 2 and "line 2" in warn_lines[0] and "line 3" in warn_lines[1]
+    rows = json.loads(listed.stdout)
+    assert [row["id"] for row in rows] == ["f-0001"]
+
+    added = _run_cli(home, repo, "loop", "found", "add", "second valid miss")
+    assert added.returncode == 0, added.stderr
+    assert "Traceback" not in added.stderr
+    add_warns = [line for line in added.stderr.splitlines() if line.strip()]
+    assert len(add_warns) == 2 and "line 2" in add_warns[0] and "line 3" in add_warns[1]
+    assert added.stdout.strip() == "f-0002"
+
+    listed2 = _run_cli(home, repo, "loop", "found", "list", "--json")
+    assert listed2.returncode == 0, listed2.stderr
+    assert [row["id"] for row in json.loads(listed2.stdout)] == ["f-0001", "f-0002"]
