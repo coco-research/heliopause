@@ -1,0 +1,182 @@
+"""Improvement loop turn runner: measure, isolate worktree, run harness, keep or drop."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import harness
+from atlas import found, labfs, loop
+
+TURNS_REL = ".heliopause/turns.jsonl"
+RSI_OFF_REL = ".heliopause/RSI.OFF"
+WORKTREES_REL = ".heliopause/worktrees"
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(cwd), *args], check=check, capture_output=True, text=True)
+
+
+def _next_turn_number(repo: Path) -> int:
+    raw = labfs.read(repo, TURNS_REL)
+    if not raw:
+        return 1
+    lines = [line for line in raw.decode("utf-8").splitlines() if line.strip()]
+    return len(lines) + 1
+
+
+def _append_turn(repo: Path, record: Dict[str, object]) -> None:
+    labfs.append(repo, TURNS_REL, (json.dumps(record, sort_keys=True) + "\n").encode("utf-8"), 0o644)
+
+
+def _measure_baseline(repo: Path, cfg: Dict[str, object]) -> Tuple[int, Optional[float], List[Dict[str, object]]]:
+    steps: List[Dict[str, object]] = []
+    rc1, s1, _out1, _err1 = loop.run_score(repo, cfg)
+    steps.append({"step": "measure", "run": 1, "score": s1, "exit_code": rc1})
+    prev = cfg.get("last_score")
+    flaky = rc1 != 0 or s1 is None or (isinstance(prev, (int, float)) and s1 != float(prev))
+    if flaky:
+        rc2, s2, _out2, _err2 = loop.run_score(repo, cfg)
+        steps.append({"step": "rescore", "run": 2, "of": 2, "score": s2, "exit_code": rc2})
+        return rc2, s2, steps
+    return rc1, s1, steps
+
+
+def _make_worktree(repo: Path, branch: str, turn_num: int, held_out: str) -> Path:
+    labfs.makedirs(repo, WORKTREES_REL, 0o700)
+    wt = repo / WORKTREES_REL / f"turn-{turn_num}"
+    _git(repo, "config", "extensions.worktreeConfig", "true")
+    _git(repo, "worktree", "add", "--no-checkout", "-b", branch, str(wt), "HEAD")
+    _git(wt, "sparse-checkout", "init", "--no-cone")
+    _git(wt, "sparse-checkout", "set", "--no-cone", "/*", f"!/{held_out}/", f"!/{held_out}")
+    _git(wt, "checkout", "HEAD")
+    return wt
+
+
+def _cleanup_worktree(repo: Path, wt: Path, branch: str, *, delete_branch: bool) -> None:
+    _git(repo, "worktree", "remove", "--force", str(wt), check=False)
+    _git(repo, "worktree", "prune", check=False)
+    if delete_branch:
+        _git(repo, "branch", "-D", branch, check=False)
+
+
+def _diff_stat(wt: Path) -> str:
+    res = _git(wt, "diff", "--shortstat", "HEAD", check=False)
+    return res.stdout.strip()
+
+
+def _commit_if_dirty(wt: Path, turn_num: int, miss_id: str) -> bool:
+    status = _git(wt, "status", "--porcelain", check=False).stdout.strip()
+    if not status:
+        return False
+    _git(wt, "add", "-A")
+    _git(
+        wt, "-c", "user.name=Heliopause", "-c", "user.email=heliopause@localhost",
+        "commit", "-m", f"turn {turn_num}: {miss_id}",
+    )
+    return True
+
+
+def run_turn(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="heliopause turn", description="Run one held-out improvement turn.")
+    parser.add_argument("--repo", default=".")
+    parser.add_argument("--agent", choices=("claude", "cursor"), default=None)
+    parser.add_argument("--model", default=None)
+    parser.add_argument("--timeout", type=float, default=None)
+    parser.add_argument("--json", action="store_true", dest="as_json")
+    args = parser.parse_args(argv)
+    repo = Path(args.repo).expanduser().resolve()
+
+    if labfs.lstat(repo, RSI_OFF_REL) is not None:
+        print("heliopause turn: stopped because .heliopause/RSI.OFF is present", file=sys.stderr)
+        return 3
+
+    try:
+        cfg = loop.load_config(repo)
+    except (OSError, ValueError) as err:
+        print(f"heliopause turn: {err}", file=sys.stderr)
+        return 1
+
+    seal_ok, diffs = loop.verify_seal(repo, cfg)
+    if not seal_ok:
+        print("heliopause turn: broken held-out seal; run heliopause seal:", file=sys.stderr)
+        for line in diffs:
+            print(f"  {line}", file=sys.stderr)
+        return 2
+
+    miss = found.oldest_open(repo)
+    if miss is None:
+        print("heliopause turn: no open misses in .heliopause/found.jsonl", file=sys.stderr)
+        return 1
+
+    rc_before, before, steps = _measure_baseline(repo, cfg)
+    if rc_before != 0 or before is None:
+        print("heliopause turn: baseline score failed", file=sys.stderr)
+        return 1
+
+    held_out = str(cfg["held_out"])
+    agent = args.agent or str(cfg.get("agent") or "claude")
+    budget = cfg.get("budget") if isinstance(cfg.get("budget"), dict) else {}
+    timeout_s = args.timeout or max(10.0, float(budget.get("minutes_per_turn", 15)) * 60.0)
+    turn_num = _next_turn_number(repo)
+    branch = f"heliopause/turn-{turn_num}"
+    wt = _make_worktree(repo, branch, turn_num, held_out)
+    kept = False
+    reason = ""
+    after: Optional[float] = None
+    diff_summary = ""
+    try:
+        result = harness.run(agent, miss["miss"], str(wt), timeout_s, model=args.model, force=(agent == "cursor"))
+        steps.append({"step": "agent", "agent": agent, "outcome": result.outcome, "exit_code": result.exit_code})
+        if (wt / held_out).exists():
+            reason = "held_out_modified"
+        elif result.outcome != "ok":
+            reason = f"agent_{result.outcome}"
+        else:
+            diff_summary = _diff_stat(wt)
+            _git(wt, "sparse-checkout", "disable")
+            cand_seal_ok, _diffs = loop.verify_seal(wt, cfg)
+            if not cand_seal_ok:
+                reason = "held_out_seal_broken"
+            else:
+                rc_after, after, _out, _err = loop.run_score(wt, cfg, timeout_s=timeout_s)
+                steps.append({"step": "candidate_score", "score": after, "exit_code": rc_after})
+                if rc_after != 0 or after is None:
+                    reason = "score_failed"
+                elif after > before:
+                    _commit_if_dirty(wt, turn_num, miss["id"])
+                    kept = True
+                    reason = "score_improved"
+                elif after < before:
+                    reason = "score_regressed"
+                else:
+                    reason = "score_unchanged"
+    finally:
+        _cleanup_worktree(repo, wt, branch, delete_branch=not kept)
+
+    record: Dict[str, object] = {
+        "turn": turn_num, "ts": _utc_now(), "miss_id": miss["id"], "branch": branch if kept else "",
+        "before": before, "after": after, "decision": "kept" if kept else "dropped",
+        "reason": reason, "diff_stat": diff_summary, "steps": steps,
+    }
+    _append_turn(repo, record)
+    if kept and after is not None:
+        delta = after - before
+        found.close_miss(
+            repo, miss["id"],
+            evidence=f"kept {branch}: score {before:g} -> {after:g} ({delta:+g})",
+            closed_by="turn",
+        )
+        cfg["last_score"] = after
+        loop.save_config(repo, cfg)
+    print(json.dumps(record) if args.as_json else f"turn {turn_num}: {record['decision']} ({reason})")
+    return 0

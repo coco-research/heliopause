@@ -718,6 +718,10 @@ def main(argv: list[str] | None = None, prog: str = "heliopause") -> None:
         # Installed tree: demo/generic sits next to the package, not in the caller's cwd.
         print(Path(__file__).resolve().parent.parent / "demo" / "generic")
         return
+    if args_list and args_list[0] == "turn":
+        from atlas import turn
+
+        raise SystemExit(turn.run_turn(args_list[1:]))
     if args_list and args_list[0] == "found":
         from atlas import found
 
