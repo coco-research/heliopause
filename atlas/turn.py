@@ -87,7 +87,7 @@ def _commit_if_dirty(wt: Path, turn_num: int, miss_id: str) -> bool:
 
 
 def run_turn(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="heliopause turn", description="Run one held-out improvement turn.")
+    parser = argparse.ArgumentParser(prog="heliopause loop turn", description="Run one held-out improvement turn.")
     parser.add_argument("--repo", default=".")
     parser.add_argument("--agent", choices=("claude", "cursor"), default=None)
     parser.add_argument("--model", default=None)
@@ -97,30 +97,30 @@ def run_turn(argv: Optional[List[str]] = None) -> int:
     repo = Path(args.repo).expanduser().resolve()
 
     if labfs.lstat(repo, RSI_OFF_REL) is not None:
-        print("heliopause turn: stopped because .heliopause/RSI.OFF is present", file=sys.stderr)
+        print("heliopause loop turn: stopped because .heliopause/RSI.OFF is present", file=sys.stderr)
         return 3
 
     try:
         cfg = loop.load_config(repo)
     except (OSError, ValueError) as err:
-        print(f"heliopause turn: {err}", file=sys.stderr)
+        print(f"heliopause loop turn: {err}", file=sys.stderr)
         return 1
 
     seal_ok, diffs = loop.verify_seal(repo, cfg)
     if not seal_ok:
-        print("heliopause turn: broken held-out seal; run heliopause seal:", file=sys.stderr)
+        print("heliopause loop turn: broken held-out seal; run heliopause loop seal:", file=sys.stderr)
         for line in diffs:
             print(f"  {line}", file=sys.stderr)
         return 2
 
     miss = found.oldest_open(repo)
     if miss is None:
-        print("heliopause turn: no open misses in .heliopause/found.jsonl", file=sys.stderr)
+        print("heliopause loop turn: no open misses in .heliopause/found.jsonl", file=sys.stderr)
         return 1
 
     rc_before, before, steps = _measure_baseline(repo, cfg)
     if rc_before != 0 or before is None:
-        print("heliopause turn: baseline score failed", file=sys.stderr)
+        print("heliopause loop turn: baseline score failed", file=sys.stderr)
         return 1
 
     held_out = str(cfg["held_out"])
@@ -180,3 +180,24 @@ def run_turn(argv: Optional[List[str]] = None) -> int:
         loop.save_config(repo, cfg)
     print(json.dumps(record) if args.as_json else f"turn {turn_num}: {record['decision']} ({reason})")
     return 0
+
+
+def run_loop_cli(argv: Optional[List[str]] = None) -> int:
+    args = list(argv or [])
+    cmds = {
+        "init": loop.run_init,
+        "seal": loop.run_seal,
+        "score": loop.run_score_cmd,
+        "found": found.run_found,
+        "turn": run_turn,
+    }
+    if not args or args[0] in ("-h", "--help"):
+        print("heliopause loop subcommands: " + ", ".join(cmds))
+        return 0
+    if args[0] == "close":
+        return found.run_close(args[1:])
+    fn = cmds.get(args[0])
+    if fn is None:
+        print(f"heliopause loop: unknown subcommand {args[0]!r} (expected: {', '.join(cmds)})", file=sys.stderr)
+        return 2
+    return fn(args[1:])

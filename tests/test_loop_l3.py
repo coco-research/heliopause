@@ -1,4 +1,4 @@
-"""Tests for loop L3: heliopause turn via existing harness adapter."""
+"""Tests for loop L3: `heliopause loop turn` via existing harness adapter."""
 
 from __future__ import annotations
 
@@ -41,9 +41,9 @@ def _setup_repo(tmp_path: Path, score_py: str) -> tuple[Path, Path]:
     _git(repo, "add", ".")
     _git(repo, "commit", "-m", "initial")
     cmd = f"{sys.executable} tests/heldout/eval_score.py"
-    res = _cli(home, repo, FAKE_HARNESS, "init", "--score-cmd", cmd, "--held-out", "tests/heldout")
+    res = _cli(home, repo, FAKE_HARNESS, "loop", "init", "--score-cmd", cmd, "--held-out", "tests/heldout")
     assert res.returncode == 0, res.stderr
-    assert _cli(home, repo, FAKE_HARNESS, "found", "raise VALUE to 5").returncode == 0
+    assert _cli(home, repo, FAKE_HARNESS, "loop", "found", "raise VALUE to 5").returncode == 0
     return home, repo
 
 
@@ -73,7 +73,10 @@ def test_turn_keeps_improving_change_hides_heldout_and_stays_public_clean(tmp_pa
         f"Path({str(probe)!r}).write_text(json.dumps({{'held_exists': (Path.cwd() / 'tests' / 'heldout').exists(), 'prompt': prompt}}), encoding='utf-8')\n"
         "Path('app.py').write_text('VALUE = 5\\n', encoding='utf-8')\n",
     )
-    res = _cli(home, repo, bins, "turn", "--json")
+    help_res = _cli(home, repo, bins, "loop")
+    assert help_res.returncode == 0
+    assert all(name in help_res.stdout for name in ("init", "seal", "score", "found", "turn"))
+    res = _cli(home, repo, bins, "loop", "turn", "--json")
     assert res.returncode == 0, res.stderr
     rec = json.loads(res.stdout)
     assert rec["decision"] == "kept" and rec["branch"] == "heliopause/turn-1"
@@ -85,7 +88,7 @@ def test_turn_keeps_improving_change_hides_heldout_and_stays_public_clean(tmp_pa
     assert seen["prompt"].strip() == "raise VALUE to 5"
     turns_raw = (repo / ".heliopause" / "turns.jsonl").read_text(encoding="utf-8")
     assert str(home) not in turns_raw and str(home.resolve()) not in turns_raw
-    misses = json.loads(_cli(home, repo, bins, "found", "--list", "--json").stdout)
+    misses = json.loads(_cli(home, repo, bins, "loop", "found", "list", "--json").stdout)
     assert misses[0]["status"] == "closed" and "+4" in misses[0]["evidence"]
 
 
@@ -94,20 +97,19 @@ def test_turn_drops_regression_removes_worktree_and_preserves_main(tmp_path: Pat
     main_before = _git(repo, "rev-parse", "main")
     bins = tmp_path / "bin"
     _make_fake_claude(bins, "Path('app.py').write_text('VALUE = 0\\n', encoding='utf-8')\n")
-    res = _cli(home, repo, bins, "turn", "--json")
+    res = _cli(home, repo, bins, "loop", "turn", "--json")
     assert res.returncode == 0, res.stderr
     rec = json.loads(res.stdout)
     assert rec["decision"] == "dropped" and rec["after"] == 0.0
     assert _git(repo, "rev-parse", "main") == main_before
     assert not (repo / ".heliopause" / "worktrees" / "turn-1").exists()
-    branches = _git(repo, "branch", "--list", "heliopause/turn-1")
-    assert branches == ""
+    assert _git(repo, "branch", "--list", "heliopause/turn-1") == ""
 
 
 def test_turn_honors_rsi_off_before_creating_worktree(tmp_path: Path) -> None:
     home, repo = _setup_repo(tmp_path, _BASE_SCORE)
     (repo / ".heliopause" / "RSI.OFF").write_text("paused\n", encoding="utf-8")
-    res = _cli(home, repo, FAKE_HARNESS, "turn")
+    res = _cli(home, repo, FAKE_HARNESS, "loop", "turn")
     assert res.returncode != 0 and "rsi.off" in res.stderr.lower()
     assert not (repo / ".heliopause" / "worktrees").exists()
 
@@ -123,7 +125,7 @@ def test_turn_flaky_baseline_records_rescore_step(tmp_path: Path) -> None:
         "print(0 if n == 2 else val)\n"
     )
     home, repo = _setup_repo(tmp_path, flaky_score)
-    res = _cli(home, repo, FAKE_HARNESS, "turn", "--json")
+    res = _cli(home, repo, FAKE_HARNESS, "loop", "turn", "--json")
     assert res.returncode == 0, res.stderr
     rec = json.loads(res.stdout)
     assert any(step.get("step") == "rescore" and step.get("run") == 2 and step.get("of") == 2 for step in rec["steps"])
@@ -137,8 +139,8 @@ def test_py39_without_orig_argv_works(tmp_path: Path) -> None:
     }
     code = (
         "import sys; hasattr(sys, 'orig_argv') and delattr(sys, 'orig_argv'); "
-        "from atlas.turn import run_turn; "
-        f"assert run_turn(['--repo', {str(repo)!r}]) == 0"
+        "from atlas.turn import run_loop_cli; "
+        f"assert run_loop_cli(['turn', '--repo', {str(repo)!r}]) == 0"
     )
     res = subprocess.run([sys.executable, "-B", "-c", code], cwd=repo, env=env, capture_output=True, text=True, timeout=30)
     assert res.returncode == 0, res.stderr
