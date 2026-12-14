@@ -178,21 +178,33 @@ def test_turn_harness_timeout_records_agent_timeout_and_removes_worktree(tmp_pat
         seen_wt.append(wt)
         return wt
 
-    orig_run = turn.subprocess.run
+    class StubTimeoutProc:
+        pid = 999999
+        returncode = None
+        stdin = stdout = stderr = None
 
-    def fake_run(cmd, *a, **kw):
+        def communicate(self, input=None, timeout=None):
+            raise subprocess.TimeoutExpired(cmd=["harness"], timeout=timeout or 0.2)
+
+        def poll(self):
+            return None
+
+    orig_popen = turn.subprocess.Popen
+
+    def fake_popen(cmd, *a, **kw):
         if isinstance(cmd, list) and "harness" in cmd:
-            raise subprocess.TimeoutExpired(cmd=cmd, timeout=0.2)
-        return orig_run(cmd, *a, **kw)
+            return StubTimeoutProc()
+        return orig_popen(cmd, *a, **kw)
 
     monkeypatch.setattr(turn, "_make_worktree", track_wt)
-    monkeypatch.setattr(turn.subprocess, "run", fake_run)
+    monkeypatch.setattr(turn.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(turn.os, "killpg", lambda pid, sig: None)
     monkeypatch.setenv("HOME", str(home))
     assert turn.run_turn(["--repo", str(repo), "--timeout", "0.2"]) == 0
     rows = [json.loads(line) for line in (repo / ".heliopause" / "turns.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
     assert len(rows) == 1
     assert rows[0]["decision"] == "dropped" and rows[0]["reason"] == "agent_timeout"
-    assert seen_wt and not seen_wt[0].exists()
+    assert seen_wt and all(not wt_p.exists() for wt_p in seen_wt)
 
     # 2) Real fake harness + tiny timeout end-to-end
     monkeypatch.undo()
@@ -336,35 +348,153 @@ def test_loop_dispatcher_lists_all_five_and_removes_turn_run_loop_cli(tmp_path: 
     assert "expected: init, seal, score, found, turn" in bad.stderr
 
 
-def test_turn_refuses_dirty_tracked_files_and_ignores_heliopause_dir(tmp_path: Path) -> None:
-    home, repo = _setup_repo(tmp_path, _BASE_SCORE)
-    bins = tmp_path / "bin"
-    wt_probe = tmp_path / "should_not_run.txt"
-    _make_fake_claude(
-        bins,
-        f"Path({str(wt_probe)!r}).write_text(str(Path.cwd()), encoding='utf-8')\n"
-        "Path('app.py').write_text('VALUE = 5\\n', encoding='utf-8')\n",
+def test_turn_baseline_uses_clean_head_worktree_ignoring_untracked_and_uses_live_cfg(tmp_path: Path) -> None:
+    score_py = (
+        "from pathlib import Path\n"
+        "if Path('poison.txt').exists():\n"
+        "    print(0)\n"
+        "else:\n"
+        "    print(Path('app.py').read_text(encoding='utf-8').split('=')[1].strip())\n"
     )
-    wt_before = _git(repo, "worktree", "list", "--porcelain")
+    home, repo = _setup_repo(tmp_path, score_py)
+    bins = tmp_path / "bin"
+    # Candidate makes no real change.
+    _make_fake_claude(bins, "pass\n")
 
-    # Modify a tracked file without committing it.
-    (repo / "app.py").write_text("VALUE = 0\n", encoding="utf-8")
-    res = _cli(home, repo, bins, "loop", "turn")
-    assert res.returncode == 1, f"expected exit 1, got {res.returncode}; stdout={res.stdout!r} stderr={res.stderr!r}"
-    assert "app.py" in res.stderr and "uncommitted" in res.stderr.lower()
-    assert not (repo / ".heliopause" / "turns.jsonl").exists()
-    assert not wt_probe.exists()
-    assert _git(repo, "worktree", "list", "--porcelain") == wt_before
+    # An untracked file in the live tree would lower a live-tree baseline to 0,
+    # falsely making an unchanged candidate (score 1) look like an improvement.
+    (repo / "poison.txt").write_text("untracked noise\n", encoding="utf-8")
+    res = _cli(home, repo, bins, "loop", "turn", "--json")
+    assert res.returncode == 0, res.stderr
+    rec = json.loads(res.stdout)
+    assert rec["before"] == 1.0 and rec["after"] == 1.0
+    assert rec["decision"] == "dropped" and rec["reason"] == "score_unchanged"
     assert _git(repo, "branch", "--list", "heliopause/turn-*") == ""
 
-    # Restore tracked file and commit .heliopause files, then dirty only .heliopause/found.jsonl: turn must proceed.
-    (repo / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
-    _git(repo, "add", ".heliopause")
-    _git(repo, "commit", "-m", "track loop files")
-    assert _cli(home, repo, bins, "loop", "found", "another miss").returncode == 0
-    assert ".heliopause/found.jsonl" in _git(repo, "status", "--porcelain", "--untracked-files=no")
+    # Commit a broken loop.json into HEAD while keeping the live repo's loop.json valid:
+    # both baseline and candidate must score using the live repo's config, not the worktree copy.
+    (repo / "poison.txt").unlink()
+    live_cfg = (repo / ".heliopause" / "loop.json").read_text(encoding="utf-8")
+    (repo / ".heliopause" / "loop.json").write_text('{"v": 1, "score_cmd": "exit 99", "held_out": "tests/heldout"}\n', encoding="utf-8")
+    _git(repo, "add", ".heliopause/loop.json")
+    _git(repo, "commit", "-m", "commit stale loop.json")
+    (repo / ".heliopause" / "loop.json").write_text(live_cfg, encoding="utf-8")
 
+    _make_fake_claude(bins, "Path('app.py').write_text('VALUE = 5\\n', encoding='utf-8')\n")
     ok = _cli(home, repo, bins, "loop", "turn", "--json")
     assert ok.returncode == 0, ok.stderr
-    rec = json.loads(ok.stdout)
-    assert rec["decision"] == "kept" and rec["after"] == 5.0
+    rec2 = json.loads(ok.stdout)
+    assert rec2["before"] == 1.0 and rec2["after"] == 5.0 and rec2["decision"] == "kept"
+
+
+def test_turn_failed_baseline_removes_baseline_worktree_and_git_entry(tmp_path: Path, monkeypatch) -> None:
+    from atlas import turn
+
+    home, repo = _setup_repo(tmp_path, _BASE_SCORE)
+    # Replace eval_score.py in HEAD with one that fails, then re-seal so seal passes and baseline score fails.
+    (repo / "tests" / "heldout" / "eval_score.py").write_text("import sys\nsys.exit(3)\n", encoding="utf-8")
+    _git(repo, "add", "tests/heldout/eval_score.py")
+    _git(repo, "commit", "-m", "failing scorer")
+    assert _cli(home, repo, FAKE_HARNESS, "loop", "seal").returncode == 0
+
+    wt_before = _git(repo, "worktree", "list", "--porcelain")
+    created_dirs: list[Path] = []
+    orig_mkdtemp = turn.tempfile.mkdtemp
+
+    def track_mkdtemp(*a, **kw):
+        d = orig_mkdtemp(*a, **kw)
+        created_dirs.append(Path(d).resolve())
+        return d
+
+    monkeypatch.setattr(turn.tempfile, "mkdtemp", track_mkdtemp)
+    monkeypatch.setenv("HOME", str(home))
+    rc = turn.run_turn(["--repo", str(repo)])
+    assert rc == 1
+    assert created_dirs, "expected baseline worktree temp dir to be created"
+    assert all(not d.exists() for d in created_dirs)
+    assert _git(repo, "worktree", "list", "--porcelain") == wt_before
+
+
+def test_turn_harness_timeout_kills_process_group_leaving_no_orphan_child(tmp_path: Path, monkeypatch) -> None:
+    import signal, time
+    from atlas import turn
+
+    fake_pkg = tmp_path / "fake_pkg"
+    (fake_pkg / "harness").mkdir(parents=True)
+    pid_file = tmp_path / "orphan.pid"
+    (fake_pkg / "harness" / "__init__.py").write_text("", encoding="utf-8")
+    (fake_pkg / "harness" / "__main__.py").write_text(
+        "import subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        f"Path({str(pid_file)!r}).write_text(str(child.pid), encoding='utf-8')\n"
+        "time.sleep(30)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(turn, "_PKG_ROOT", fake_pkg)
+    if hasattr(turn, "_HARNESS_GRACE_S"):
+        monkeypatch.setattr(turn, "_HARNESS_GRACE_S", 0.3)
+
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    monkeypatch.chdir(wt)
+    child_pid = None
+    try:
+        outcome, rc = turn._run_harness_cli("claude", "hello", wt, 0.1, None)
+        assert outcome == "timeout" and rc == 124
+        assert pid_file.exists()
+        child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(f"harness child process {child_pid} lingered after timeout")
+    finally:
+        if child_pid is not None:
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def test_turn_commits_before_scoring_so_score_artifacts_stay_out_of_kept_commit(tmp_path: Path) -> None:
+    score_py = (
+        "from pathlib import Path\n"
+        "cache = Path('.pytest_cache') / 'v' / 'cache'\n"
+        "cache.mkdir(parents=True, exist_ok=True)\n"
+        "(cache / 'lastfailed').write_text('{}\\n', encoding='utf-8')\n"
+        "print(Path('app.py').read_text(encoding='utf-8').split('=')[1].strip())\n"
+    )
+    home, repo = _setup_repo(tmp_path, score_py)
+    bins = tmp_path / "bin"
+    _make_fake_claude(bins, "Path('app.py').write_text('VALUE = 5\\n', encoding='utf-8')\n")
+
+    res = _cli(home, repo, bins, "loop", "turn", "--json")
+    assert res.returncode == 0, res.stderr
+    rec = json.loads(res.stdout)
+    assert rec["decision"] == "kept" and rec["branch"] == "heliopause/turn-1"
+    committed = _git(repo, "ls-tree", "-r", "--name-only", "heliopause/turn-1").splitlines()
+    assert not any(path.startswith(".pytest_cache") for path in committed), committed
+
+
+def test_turn_failing_commit_hook_drops_turn_with_commit_failed_reason(tmp_path: Path) -> None:
+    home, repo = _setup_repo(tmp_path, _BASE_SCORE)
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho 'hook refused commit' >&2\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    bins = tmp_path / "bin"
+    _make_fake_claude(bins, "Path('app.py').write_text('VALUE = 5\\n', encoding='utf-8')\n")
+
+    res = _cli(home, repo, bins, "loop", "turn", "--json")
+    assert res.returncode == 0, res.stderr
+    assert "Traceback" not in res.stderr
+    rec = json.loads(res.stdout)
+    assert rec["decision"] == "dropped" and rec["reason"] == "commit_failed"
+    assert rec["branch"] == ""
+    assert _git(repo, "branch", "--list", "heliopause/turn-1") == ""
+    rows = [json.loads(line) for line in (repo / ".heliopause" / "turns.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(rows) == 1 and rows[0]["reason"] == "commit_failed"
