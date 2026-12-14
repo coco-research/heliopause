@@ -188,7 +188,5 @@ def run_loop_cli(argv: Optional[List[str]] = None) -> int:
         return 0
     if args[0] == "found":
         return run_found(args[1:])
-    if args[0] == "close":
-        return run_close(args[1:])
     print(f"heliopause loop: unknown subcommand {args[0]!r} (expected: found)", file=sys.stderr)
     return 2

@@ -73,14 +73,34 @@ def test_loop_found_close_is_append_only_and_keeps_ids_stable(tmp_path: Path) ->
     assert [row["id"] for row in json.loads(listed.stdout)] == [id2, "f-0003"]
 
 
+def test_loop_unknown_subcommand_and_bare_close_refused(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    id1 = _run_cli(home, repo, "loop", "found", "sample miss").stdout.strip()
+    bad = _run_cli(home, repo, "loop", "bogus")
+    assert bad.returncode == 2
+    assert "expected: found" in bad.stderr
+
+    bare_close = _run_cli(home, repo, "loop", "close", id1, "--evidence", "should fail")
+    assert bare_close.returncode == 2
+    assert "unknown subcommand" in bare_close.stderr
+    assert "expected: found" in bare_close.stderr
+
+
 def test_py39_without_orig_argv_works(tmp_path: Path) -> None:
     home, repo = _make_repo(tmp_path)
     env = {**os.environ, "HOME": str(home), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": str(ROOT)}
     code = (
-        "import sys; hasattr(sys, 'orig_argv') and delattr(sys, 'orig_argv'); "
-        "from atlas.found import run_loop_cli; "
-        f"assert run_loop_cli(['found', '--repo', {str(repo)!r}, 'sample miss']) == 0; "
-        f"assert run_loop_cli(['found', 'close', '--repo', {str(repo)!r}, 'f-0001', '--evidence', 'verified']) == 0"
+        "import sys\n"
+        "hasattr(sys, 'orig_argv') and delattr(sys, 'orig_argv')\n"
+        "import atlas.__main__ as m\n"
+        "def call(args):\n"
+        "    try:\n"
+        "        m.main(args)\n"
+        "    except SystemExit as e:\n"
+        "        return e.code\n"
+        "    return 0\n"
+        f"assert call(['loop', 'found', '--repo', {str(repo)!r}, 'sample miss']) == 0\n"
+        f"assert call(['loop', 'found', 'close', '--repo', {str(repo)!r}, 'f-0001', '--evidence', 'verified']) == 0\n"
     )
     res = subprocess.run([sys.executable, "-B", "-c", code], cwd=repo, env=env, capture_output=True, text=True, timeout=20)
     assert res.returncode == 0, res.stderr
