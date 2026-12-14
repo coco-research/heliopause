@@ -28,6 +28,8 @@ atlas/legacy.json => {}
 # (v0.3.0 included). directory.json is read at import by brief.py.
 # demo_traffic.py is the sign-off writer. This file names the lab docs above.
 atlas/directory.json => {}
+# Loop runner and held-out cases stay out of release zips.
+rsi/
 # Repo tools: none of them runs from a zip (no .git), and the demo ones name internal nodes.
 scripts/
 .public-exclude
