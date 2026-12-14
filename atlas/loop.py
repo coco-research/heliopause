@@ -20,6 +20,7 @@ from atlas import labfs
 CONFIG_REL = ".heliopause/loop.json"
 _TEMPLATES = ("pytest", "shell", "grep")
 _NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_.])[-+]?\d+(?:\.\d+)?(?![A-Za-z0-9_.])")
+_PYTEST_PASSED_RE = re.compile(r"(?<![A-Za-z0-9_.])(\d+)\s+passed\b")
 
 
 def _render_template(template: str, held_out: str) -> str:
@@ -28,7 +29,7 @@ def _render_template(template: str, held_out: str) -> str:
     if template == "shell":
         return f"sh {shlex.quote(f'{held_out}/score.sh')}"
     if template == "grep":
-        return f"grep -c '^PASS' {shlex.quote(f'{held_out}/results.txt')}"
+        return f"grep -c '^PASS' {shlex.quote(f'{held_out}/results.txt')} || [ $? -eq 1 ]"
     raise ValueError(f"unknown template: {template}")
 
 
@@ -88,7 +89,7 @@ def compute_seal(repo: Path, held_out: object) -> Dict[str, str]:
             if os.path.islink(os.path.join(root, d)):
                 raise labfs.Refused(os.path.join(root, d), "symlink inside held-out folder")
         for fname in sorted(files):
-            if fname.endswith(".pyc"):
+            if fname.endswith(".pyc") or fname == ".DS_Store":
                 continue
             rel = (Path(root) / fname).relative_to(repo).as_posix()
             data = labfs.read(repo, rel)
@@ -117,7 +118,7 @@ def verify_seal(repo: Path, cfg: Dict[str, object]) -> Tuple[bool, List[str]]:
     if not isinstance(held_out, str) or not held_out:
         return False, ["missing held_out path in loop.json"]
     if not isinstance(seal, dict) or not isinstance(seal.get("files"), dict) or not seal["files"]:
-        return False, ["missing or empty seal in loop.json; run heliopause seal"]
+        return False, ["missing or empty seal in loop.json; run heliopause loop seal"]
     expected: Dict[str, str] = seal["files"]
     try:
         actual = compute_seal(repo, held_out)
@@ -131,7 +132,10 @@ def verify_seal(repo: Path, cfg: Dict[str, object]) -> Tuple[bool, List[str]]:
     return not diffs, diffs
 
 
-def parse_score(output: str) -> Optional[float]:
+def parse_score(output: str, mode: Optional[str] = None) -> Optional[float]:
+    if mode == "pytest-passed":
+        matches = _PYTEST_PASSED_RE.findall(output)
+        return float(matches[-1]) if matches else None
     matches = _NUMBER_RE.findall(output)
     return float(matches[-1]) if matches else None
 
@@ -168,23 +172,39 @@ def run_score(
     try:
         out, err = proc.communicate(timeout=timeout_s)
     except subprocess.TimeoutExpired as exc:
+        out_raw = exc.stdout
         try:
             os.killpg(proc.pid, signal.SIGTERM)
         except OSError:
             pass
         try:
             out_raw, _ = proc.communicate(timeout=1.0)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as term_exc:
+            if term_exc.stdout:
+                out_raw = term_exc.stdout
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except OSError:
                 pass
-            out_raw, _ = proc.communicate()
+            try:
+                out_raw, _ = proc.communicate(timeout=5.0)
+            except subprocess.TimeoutExpired as kill_exc:
+                if kill_exc.stdout:
+                    out_raw = kill_exc.stdout
+                for stream in (proc.stdout, proc.stderr):
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except OSError:
+                            pass
+                proc.poll()
         if out_raw is None:
             out_raw = exc.stdout
         out_text = out_raw.decode("utf-8", errors="replace") if isinstance(out_raw, bytes) else (out_raw or "")
         return 124, None, out_text, f"score command timed out after {timeout_s:g}s"
-    return proc.returncode, (parse_score(out) if proc.returncode == 0 else None), out, err
+    parse_mode = cfg.get("score_parse")
+    mode = parse_mode if isinstance(parse_mode, str) else None
+    return proc.returncode, (parse_score(out, mode=mode) if proc.returncode == 0 else None), out, err
 
 
 def run_init(argv: Optional[List[str]] = None) -> int:
@@ -220,6 +240,8 @@ def run_init(argv: Optional[List[str]] = None) -> int:
         "budget": {"turns_per_day": args.turns_per_day, "minutes_per_turn": args.minutes_per_turn},
         "agent": args.agent, "seal": {"algo": "sha256", "files": files},
     }
+    if not args.score_cmd and args.template == "pytest":
+        cfg["score_parse"] = "pytest-passed"
     save_config(repo, cfg)
     rc, score, _out, err = run_score(repo, cfg)
     tail = _stderr_tail(err)
