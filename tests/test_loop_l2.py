@@ -155,3 +155,21 @@ def test_found_skips_corrupt_and_non_utf8_lines_with_stderr_warning(tmp_path: Pa
     listed2 = _run_cli(home, repo, "loop", "found", "list", "--json")
     assert listed2.returncode == 0, listed2.stderr
     assert [row["id"] for row in json.loads(listed2.stdout)] == ["f-0001", "f-0002"]
+
+
+def test_found_plain_list_handles_sparse_row_missing_status_and_miss(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    (repo / ".heliopause").mkdir(parents=True, exist_ok=True)
+    (repo / ".heliopause" / "found.jsonl").write_text('{"id": "f-0001"}\n', encoding="utf-8")
+
+    listed = _run_cli(home, repo, "loop", "found", "--list")
+    assert listed.returncode == 0, listed.stderr
+    assert "Traceback" not in listed.stderr
+    assert "f-0001" in listed.stdout
+
+
+def test_found_help_documents_double_dash_for_leading_hyphen(tmp_path: Path) -> None:
+    home, repo = _make_repo(tmp_path)
+    res = _run_cli(home, repo, "loop", "found", "--help")
+    assert res.returncode == 0
+    assert "--" in res.stdout and 'found -- "-x broke"' in res.stdout
