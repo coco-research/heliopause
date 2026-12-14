@@ -127,7 +127,14 @@ def close_miss(
 
 
 def run_found(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="heliopause found", description="Record or list misses.")
+    raw = list(argv or [])
+    if raw and raw[0] == "close":
+        return run_close(raw[1:])
+    if raw and raw[0] == "add":
+        raw = raw[1:]
+    elif raw and raw[0] == "list":
+        raw = ["--list", *raw[1:]]
+    parser = argparse.ArgumentParser(prog="heliopause loop found", description="Record, list, or close misses.")
     parser.add_argument("text", nargs="?", help="description of what went wrong")
     parser.add_argument("--by", default="user")
     parser.add_argument("--found-by", default="manual")
@@ -136,7 +143,7 @@ def run_found(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--open", action="store_true", dest="only_open")
     parser.add_argument("--json", action="store_true", dest="as_json")
     parser.add_argument("--repo", default=".")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw)
     repo = Path(args.repo).expanduser().resolve()
     if args.list_all or args.only_open:
         items = load_misses(repo)
@@ -149,7 +156,7 @@ def run_found(argv: Optional[List[str]] = None) -> int:
                 print(f"{row['id']} [{row['status']}] {row['miss']}")
         return 0
     if not args.text or not args.text.strip():
-        print("heliopause found: pass miss text or --list", file=sys.stderr)
+        print("heliopause loop found: pass miss text, add, close, or --list", file=sys.stderr)
         return 2
     rec = add_miss(repo, args.text, by=args.by, found_by=args.found_by, fix=args.fix)
     print(rec["id"])
@@ -157,7 +164,7 @@ def run_found(argv: Optional[List[str]] = None) -> int:
 
 
 def run_close(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="heliopause close", description="Close a miss with evidence.")
+    parser = argparse.ArgumentParser(prog="heliopause loop found close", description="Close a miss with evidence.")
     parser.add_argument("id", help="miss id to close")
     parser.add_argument("--evidence", required=True, help="evidence proving closure")
     parser.add_argument("--by", default="user")
@@ -168,7 +175,20 @@ def run_close(argv: Optional[List[str]] = None) -> int:
     try:
         rec = close_miss(repo, args.id, evidence=args.evidence, closed_by=args.by, fix=args.fix)
     except (KeyError, ValueError, OSError) as err:
-        print(f"heliopause close: {err}", file=sys.stderr)
+        print(f"heliopause loop found close: {err}", file=sys.stderr)
         return 2
     print(f"{rec['id']} closed")
     return 0
+
+
+def run_loop_cli(argv: Optional[List[str]] = None) -> int:
+    args = list(argv or [])
+    if not args or args[0] in ("-h", "--help"):
+        print("heliopause loop subcommands: found (add, close, list)")
+        return 0
+    if args[0] == "found":
+        return run_found(args[1:])
+    if args[0] == "close":
+        return run_close(args[1:])
+    print(f"heliopause loop: unknown subcommand {args[0]!r} (expected: found)", file=sys.stderr)
+    return 2
