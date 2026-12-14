@@ -1,0 +1,219 @@
+"""Loop configuration, held-out sealing, and score execution (.heliopause/loop.json)."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from atlas import labfs
+
+CONFIG_REL = ".heliopause/loop.json"
+LOOP_INIT_FLAGS = frozenset({
+    "--score-cmd", "--held-out", "--repo", "--turns-per-day",
+    "--minutes-per-turn", "--agent", "--loop", "--template",
+})
+_TEMPLATES = {
+    "pytest": "pytest -q {held_out}",
+    "shell": "sh {held_out}/score.sh",
+    "grep": "grep -c '^PASS' {held_out}/results.txt",
+}
+_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_.])[-+]?\d+(?:\.\d+)?(?![A-Za-z0-9_.])")
+
+
+def wants_loop_init(argv: List[str]) -> bool:
+    return any(tok == flag or tok.startswith(flag + "=") for tok in argv for flag in LOOP_INIT_FLAGS)
+
+
+def _norm_held_out(raw: str) -> str:
+    return "/".join(labfs.parts_of(raw.strip().rstrip("/")))
+
+
+def compute_seal(repo: Path, held_out: str) -> Dict[str, str]:
+    """Return sorted {posix_rel: sha256_hex} for every regular file under repo/held_out."""
+    norm = _norm_held_out(held_out)
+    target = repo / norm
+    if target.is_symlink() or not target.is_dir():
+        raise FileNotFoundError(f"held-out folder not found: {norm}")
+    digests: Dict[str, str] = {}
+    for root, dirs, files in os.walk(target, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+        for d in dirs:
+            if os.path.islink(os.path.join(root, d)):
+                raise labfs.Refused(os.path.join(root, d), "symlink inside held-out folder")
+        for fname in sorted(files):
+            if fname.endswith(".pyc"):
+                continue
+            rel = (Path(root) / fname).relative_to(repo).as_posix()
+            data = labfs.read(repo, rel)
+            if data is None:
+                raise FileNotFoundError(f"missing held-out file: {rel}")
+            digests[rel] = hashlib.sha256(data).hexdigest()
+    return dict(sorted(digests.items()))
+
+
+def load_config(repo: Path) -> Dict[str, object]:
+    raw = labfs.read(repo, CONFIG_REL)
+    if raw is None:
+        raise FileNotFoundError(f"missing {CONFIG_REL}; run heliopause init first")
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"invalid {CONFIG_REL}")
+    return data
+
+
+def save_config(repo: Path, cfg: Dict[str, object]) -> None:
+    labfs.write(repo, CONFIG_REL, (json.dumps(cfg, indent=2, sort_keys=True) + "\n").encode("utf-8"), 0o644)
+
+
+def verify_seal(repo: Path, cfg: Dict[str, object]) -> Tuple[bool, List[str]]:
+    held_out, seal = cfg.get("held_out"), cfg.get("seal")
+    if not isinstance(held_out, str) or not held_out:
+        return False, ["missing held_out path in loop.json"]
+    if not isinstance(seal, dict) or not isinstance(seal.get("files"), dict) or not seal["files"]:
+        return False, ["missing or empty seal in loop.json; run heliopause seal"]
+    expected: Dict[str, str] = seal["files"]
+    try:
+        actual = compute_seal(repo, held_out)
+    except (OSError, ValueError) as err:
+        return False, [str(err)]
+    diffs = [
+        f"removed: {p}" if p not in actual else (f"added: {p}" if p not in expected else f"changed: {p}")
+        for p in sorted(set(expected) | set(actual))
+        if expected.get(p) != actual.get(p)
+    ]
+    return not diffs, diffs
+
+
+def parse_score(output: str) -> Optional[float]:
+    matches = _NUMBER_RE.findall(output)
+    return float(matches[-1]) if matches else None
+
+
+def _stderr_tail(text: str, limit: int = 8) -> str:
+    return "\n".join([line for line in text.splitlines() if line.strip()][-limit:])
+
+
+def run_score(
+    repo: Path,
+    cfg: Dict[str, object],
+    *,
+    timeout_s: Optional[float] = None,
+    extra_env: Optional[Dict[str, str]] = None,
+) -> Tuple[int, Optional[float], str, str]:
+    cmd = cfg.get("score_cmd")
+    if not isinstance(cmd, str) or not cmd.strip():
+        return 2, None, "", "missing score_cmd in loop.json"
+    if timeout_s is None:
+        budget = cfg.get("budget")
+        mins = budget.get("minutes_per_turn", 15) if isinstance(budget, dict) else 15
+        timeout_s = max(10.0, float(mins) * 60.0)
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if extra_env:
+        env.update(extra_env)
+    proc = subprocess.run(
+        ["/bin/sh", "-c", cmd], cwd=str(repo), env=env, capture_output=True, text=True, timeout=timeout_s,
+    )
+    return proc.returncode, (parse_score(proc.stdout) if proc.returncode == 0 else None), proc.stdout, proc.stderr
+
+
+def run_init(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="heliopause init", description="Configure a repo improvement loop.")
+    parser.add_argument("--repo", default=".")
+    parser.add_argument("--score-cmd", default=None)
+    parser.add_argument("--template", choices=tuple(_TEMPLATES), default=None)
+    parser.add_argument("--held-out", required=True)
+    parser.add_argument("--turns-per-day", type=int, default=1)
+    parser.add_argument("--minutes-per-turn", type=int, default=15)
+    parser.add_argument("--agent", choices=("claude", "cursor"), default="claude")
+    parser.add_argument("--loop", action="store_true")
+    args = parser.parse_args(argv)
+    repo = Path(args.repo).expanduser().resolve()
+    held_out = _norm_held_out(args.held_out)
+    score_cmd = args.score_cmd or (_TEMPLATES[args.template].format(held_out=held_out) if args.template else None)
+    if not score_cmd:
+        print("heliopause init: pass --score-cmd or --template", file=sys.stderr)
+        return 2
+    try:
+        files = compute_seal(repo, held_out)
+    except (OSError, ValueError) as err:
+        print(f"heliopause init: {err}", file=sys.stderr)
+        return 1
+    if not files:
+        print(f"heliopause init: held-out folder {held_out} has no files to seal", file=sys.stderr)
+        return 1
+    cfg: Dict[str, object] = {
+        "v": 1, "score_cmd": score_cmd, "held_out": held_out,
+        "budget": {"turns_per_day": args.turns_per_day, "minutes_per_turn": args.minutes_per_turn},
+        "agent": args.agent, "seal": {"algo": "sha256", "files": files},
+    }
+    save_config(repo, cfg)
+    rc, score, _out, err = run_score(repo, cfg)
+    tail = _stderr_tail(err)
+    if rc != 0 or score is None:
+        msg = f"score command failed (exit {rc})" if rc != 0 else "score command printed no number"
+        print(f"heliopause init: {msg}", file=sys.stderr)
+        if tail:
+            print(tail, file=sys.stderr)
+        return rc if rc != 0 else 1
+    cfg["last_score"] = score
+    save_config(repo, cfg)
+    print(f"Configured {CONFIG_REL} ({len(files)} held-out files sealed); score: {score:g}")
+    return 0
+
+
+def run_seal(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="heliopause seal", description="Re-seal the held-out folder.")
+    parser.add_argument("--repo", default=".")
+    args = parser.parse_args(argv)
+    repo = Path(args.repo).expanduser().resolve()
+    try:
+        cfg = load_config(repo)
+        held_out = str(cfg.get("held_out", ""))
+        files = compute_seal(repo, held_out)
+    except (OSError, ValueError) as err:
+        print(f"heliopause seal: {err}", file=sys.stderr)
+        return 1
+    if not files:
+        print(f"heliopause seal: held-out folder {held_out} has no files", file=sys.stderr)
+        return 1
+    cfg["seal"] = {"algo": "sha256", "files": files}
+    save_config(repo, cfg)
+    print(f"Sealed {len(files)} files in {held_out}")
+    return 0
+
+
+def run_score_cmd(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="heliopause score", description="Verify seal and run score command.")
+    parser.add_argument("--repo", default=".")
+    parser.add_argument("--json", action="store_true", dest="as_json")
+    args = parser.parse_args(argv)
+    repo = Path(args.repo).expanduser().resolve()
+    try:
+        cfg = load_config(repo)
+    except (OSError, ValueError) as err:
+        print(f"heliopause score: {err}", file=sys.stderr)
+        return 1
+    ok, diffs = verify_seal(repo, cfg)
+    if not ok:
+        print("heliopause score: broken held-out seal; run heliopause seal:", file=sys.stderr)
+        for line in diffs:
+            print(f"  {line}", file=sys.stderr)
+        return 2
+    rc, score, _out, err = run_score(repo, cfg)
+    if rc != 0 or score is None:
+        tail = _stderr_tail(err)
+        msg = f"command failed (exit {rc})" if rc != 0 else "command printed no number"
+        print(f"heliopause score: {msg}", file=sys.stderr)
+        if tail:
+            print(tail, file=sys.stderr)
+        return rc if rc != 0 else 1
+    print(json.dumps({"score": score, "seal_ok": True, "exit_code": rc}) if args.as_json else f"{score:g}")
+    return 0

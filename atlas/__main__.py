@@ -719,10 +719,20 @@ def main(argv: list[str] | None = None, prog: str = "heliopause") -> None:
         print(Path(__file__).resolve().parent.parent / "demo" / "generic")
         return
     if args_list and args_list[0] == "init":
-        from atlas import init
+        from atlas import init, loop
 
+        if loop.wants_loop_init(args_list[1:]):
+            raise SystemExit(loop.run_init(args_list[1:]))
         # A declined or non-interactive init must exit non-zero.
         raise SystemExit(init.run(args_list[1:]))
+    if args_list and args_list[0] == "seal":
+        from atlas import loop
+
+        raise SystemExit(loop.run_seal(args_list[1:]))
+    if args_list and args_list[0] == "score":
+        from atlas import loop
+
+        raise SystemExit(loop.run_score_cmd(args_list[1:]))
     if args_list and args_list[0] == "hooks":
         from atlas import hooks
 
