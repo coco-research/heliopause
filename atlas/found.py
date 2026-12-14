@@ -142,7 +142,10 @@ def run_found(argv: Optional[List[str]] = None) -> int:
         raw = raw[1:]
     elif raw and raw[0] == "list":
         raw = ["--list", *raw[1:]]
-    parser = argparse.ArgumentParser(prog="heliopause loop found", description="Record, list, or close misses.")
+    parser = argparse.ArgumentParser(
+        prog="heliopause loop found",
+        description='Record, list, or close misses. If a miss starts with "-", pass "--" first (e.g. found -- "-x broke").',
+    )
     parser.add_argument("text", nargs="?", help="description of what went wrong")
     parser.add_argument("--by", default="user")
     parser.add_argument("--found-by", default="manual")
@@ -161,7 +164,7 @@ def run_found(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(items))
         else:
             for row in items:
-                print(f"{row['id']} [{row['status']}] {row['miss']}")
+                print(f"{row.get('id', '')} [{row.get('status', '')}] {row.get('miss', '')}")
         return 0
     if not args.text or not args.text.strip():
         print("heliopause loop found: pass miss text, add, close, or --list", file=sys.stderr)
