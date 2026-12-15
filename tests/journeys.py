@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / "tests" / "fixtures" / "journeys"
 SUMMARY = "Wire the core loop"
 JOB_FIELDS = ("id", "from", "to", "kind", "summary", "repo", "state", "reply_to", "ts", "checks")
-_PORT = re.compile(r"http://127\.0\.0\.1:(\d+)/api/state")
+_PORT = re.compile(r"http://127\.0\.0\.1:(\d+)/")
 
 
 def child_env(home: Path) -> dict[str, str]:
