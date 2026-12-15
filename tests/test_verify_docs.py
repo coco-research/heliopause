@@ -21,13 +21,15 @@ _HEADINGS = (
     ("README.md", _README_VERIFY_HEADING),
     ("SECURITY.md", _SECURITY_VERIFY_HEADING),
 )
-_PRE_PUBLISH_FORBIDDEN = (
-    "releases/tag/v1.0.0",
-    "releases/download/v1.0.0",
+_RETIRED_CLAIMS_FORBIDDEN = (
     "Available now",
     "no telemetry",
     "sends nothing of its own",
     "Local only",
+)
+_PRE_PUBLISH_FORBIDDEN = (
+    "releases/tag/v1.0.0",
+    "releases/download/v1.0.0",
     "Verified: heliopause-v1.0.0",
 )
 # Longer suffixes first so .zip.sha256 is not read as .zip.
@@ -268,16 +270,25 @@ def test_security_key_change_line_is_the_approved_text() -> None:
             assert "atlas update" not in path.read_text(encoding="utf-8"), filename
 
 
+def test_docs_have_no_retired_privacy_or_stage_claims() -> None:
+    hits: list[str] = []
+    for filename in ("README.md", "INSTALL.md"):
+        lower = (ROOT / filename).read_text(encoding="utf-8").lower()
+        for needle in _RETIRED_CLAIMS_FORBIDDEN:
+            if needle.lower() in lower:
+                hits.append(f"{filename}: {needle!r}")
+    assert hits == [], f"retired claims found: {hits}"
+
+
 def test_pre_publish_docs_have_no_dead_release_or_unverified_claims() -> None:
     # interim pre-publish: while "## Verifying releases" is absent from README.md,
-    # neither README.md nor INSTALL.md may contain unpublished release links or retired copy.
+    # neither README.md nor INSTALL.md may contain unpublished release links or Verified lines.
     if _readme_has_verify():
         return
     hits: list[str] = []
     for filename in ("README.md", "INSTALL.md"):
-        text = (ROOT / filename).read_text(encoding="utf-8")
-        lower = text.lower()
+        lower = (ROOT / filename).read_text(encoding="utf-8").lower()
         for needle in _PRE_PUBLISH_FORBIDDEN:
-            if needle in text or needle.lower() in lower:
+            if needle.lower() in lower:
                 hits.append(f"{filename}: {needle!r}")
     assert hits == [], f"pre-publish forbidden strings found: {hits}"
