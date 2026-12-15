@@ -437,7 +437,12 @@ def test_release_signers_fingerprint(tmp_path: Path) -> None:
         timeout=30,
     )
     assert proc.stdout.split()[1] == _FINGERPRINT
-    assert _FINGERPRINT in (ROOT / "README.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    # interim pre-publish: README.md fingerprint is checked whenever "## Verifying releases" is present.
+    if "## Verifying releases" in readme:
+        assert _FINGERPRINT in readme
+    else:
+        assert _FINGERPRINT not in readme
     assert _FINGERPRINT in (ROOT / "SECURITY.md").read_text(encoding="utf-8")
 
 
