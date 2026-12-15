@@ -12,8 +12,10 @@ import time
 import urllib.request
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent
-_PORT_RE = re.compile(r"http://127\.0\.0\.1:(\d+)/api/state")
+_PORT_RE = re.compile(r"http://127\.0\.0\.1:(\d+)/")
 
 
 def _env(home: Path, tmp_dir: Path) -> dict[str, str]:
@@ -177,3 +179,55 @@ def test_up_existing_legacy_lab_writes_nothing_and_skips_echo(tmp_path: Path) ->
     assert list((legacy_lab / ".heliopause" / "done" / "factory").glob("m-*.json")) == []
     assert _snap(home) == before_home
     assert not (home / ".heliopause").exists() and not (home / "heliopause-lab").exists()
+
+
+@pytest.mark.parametrize("bad_port", ["99999", "-1", "65536", "abc"])
+def test_up_rejects_invalid_port_before_creating_lab(tmp_path: Path, bad_port: str) -> None:
+    home = tmp_path / "home"
+    tmp_dir = tmp_path / "tmp"
+    home.mkdir()
+    tmp_dir.mkdir()
+
+    res = subprocess.run(
+        [sys.executable, "-B", "-m", "heliopause", "up", "--port", bad_port],
+        cwd=REPO, env=_env(home, tmp_dir), capture_output=True, text=True, timeout=30,
+    )
+    assert res.returncode == 2
+    assert "Traceback" not in res.stderr
+    assert "0" in res.stderr and "65535" in res.stderr
+    assert list(home.iterdir()) == []
+    assert list(tmp_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("prefix", [["up", "--demo"], ["doctor"], []])
+@pytest.mark.parametrize("bad_port", ["99999", "-1"])
+def test_port_validation_covers_demo_doctor_and_main(tmp_path: Path, prefix: list[str], bad_port: str) -> None:
+    home = tmp_path / "home"
+    tmp_dir = tmp_path / "tmp"
+    home.mkdir()
+    tmp_dir.mkdir()
+
+    res = subprocess.run(
+        [sys.executable, "-B", "-m", "heliopause", *prefix, "--port", bad_port],
+        cwd=REPO, env=_env(home, tmp_dir), capture_output=True, text=True, timeout=30,
+    )
+    assert res.returncode == 2
+    assert "Traceback" not in res.stderr
+    assert "0" in res.stderr and "65535" in res.stderr
+    assert list(home.iterdir()) == []
+    assert list(tmp_dir.iterdir()) == []
+
+
+def test_up_prints_page_root_listen_url(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    tmp_dir = tmp_path / "tmp"
+    home.mkdir()
+    tmp_dir.mkdir()
+
+    out, err, _state = _start_and_probe(home, tmp_dir, "listen-url")
+    assert err == ""
+    match = _PORT_RE.search(out)
+    assert match is not None, out
+    port = int(match.group(1))
+    assert f"Heliopause on http://127.0.0.1:{port}/ (Ctrl-C stops)" in out
+    assert "/api/state" not in out
