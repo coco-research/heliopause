@@ -1771,6 +1771,21 @@ def _store_mark(lab: Path, folder: str, present: bool) -> str | None:
     return None
 
 
+def _os_error(err: OSError, fallback: Path | None = None) -> str:
+    if isinstance(err, labfs.Refused):
+        return str(err)
+    msg = str(err.strerror or err)
+    raw = err.filename
+    if isinstance(raw, (str, bytes, os.PathLike)):
+        raw = os.fsdecode(raw)
+    else:
+        raw = None
+    target = raw or (str(fallback) if fallback else None)
+    if not target or (err.strerror is None and target in msg):
+        return msg
+    return f"{target}: {msg}"
+
+
 def mark(args) -> int:
     lab = Path(args.lab).expanduser()
     folder, err = _folder_arg(args.mark, True)
@@ -1795,7 +1810,7 @@ def mark(args) -> int:
         action = _put_stub(lab, rel, text)
         problem = _store_mark(lab, str(folder), True)
     except OSError as exc:
-        print(f"atlas adopt: {exc.strerror or exc}", file=sys.stderr)
+        print(f"atlas adopt: {_os_error(exc, lab)}", file=sys.stderr)
         return 1
     if problem:
         print(f"atlas adopt: {problem}", file=sys.stderr)
@@ -1815,7 +1830,7 @@ def unmark(args) -> int:
         problem = _store_mark(lab, str(folder), False)
         status = "kept" if problem else _drop_stub(lab, rel)
     except OSError as exc:
-        print(f"atlas adopt: {exc.strerror or exc}", file=sys.stderr)
+        print(f"atlas adopt: {_os_error(exc, lab)}", file=sys.stderr)
         return 1
     if problem:
         print(f"atlas adopt: {problem}", file=sys.stderr)
@@ -1923,7 +1938,8 @@ def run(argv: list[str] | None = None) -> int:
     chosen = sum(bool(flag) for flag in (args.scan, args.apply, args.uninstall, args.mark, args.unmark))
     if chosen != 1:
         parser.error("pass one of --scan, --apply, --uninstall, --mark, or --unmark")
-    labfs.refuse_lab(Path(args.lab).expanduser(), "atlas adopt")
+    lab = Path(args.lab).expanduser()
+    labfs.refuse_lab(lab, "atlas adopt")
     if args.mark is not None:
         return mark(args)
     if args.unmark is not None:
@@ -1932,17 +1948,16 @@ def run(argv: list[str] | None = None) -> int:
         try:
             return uninstall(args)
         except OSError as err:
-            print(f"atlas adopt: {err.strerror or err}", file=sys.stderr)
+            print(f"atlas adopt: {_os_error(err, lab)}", file=sys.stderr)
             return 1
     if args.apply:
         return apply(args)
     home = Path(args.home).expanduser() if args.home is not None else Path.home()
-    lab = Path(args.lab).expanduser()
     try:
         report = collect(home)
         dest = write_report(lab, report, home)
     except OSError as err:
-        print(f"atlas adopt: {err.strerror or err}", file=sys.stderr)
+        print(f"atlas adopt: {_os_error(err, lab)}", file=sys.stderr)
         return 1
     sys.stdout.write(render(report, dest))
     return 0
