@@ -30,6 +30,10 @@ atlas/legacy.json => {}
 atlas/directory.json => {}
 # Loop runner and held-out cases stay out of release zips.
 rsi/
-# Repo tools: none of them runs from a zip (no .git), and the demo ones name internal nodes.
-scripts/
+# The demo server ships because the app loads it; the rest are repo tools.
+scripts/atlas-alert
+scripts/demo_traffic.py
+scripts/public-ci-check.sh
+scripts/release-zip.sh
+scripts/stranger-test.sh
 .public-exclude
