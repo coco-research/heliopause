@@ -783,8 +783,10 @@ def main(argv: list[str] | None = None, prog: str = "heliopause") -> None:
 
         raise SystemExit(cli_main(args_list, prog=prog))
 
+    from atlas.lifecycle import _port_arg
+
     parser = argparse.ArgumentParser(prog=prog)
-    parser.add_argument("--port", type=int, default=4300)
+    parser.add_argument("--port", type=_port_arg, default=4300)
     parser.add_argument("--root", type=Path, default=Path.home())
     parser.add_argument("--owner-name", default="Owner")
     parser.add_argument("--demo", action="store_true")
@@ -821,7 +823,7 @@ def main(argv: list[str] | None = None, prog: str = "heliopause") -> None:
             print(err, file=sys.stderr)
             raise SystemExit(1) from None
         raise
-    print(f"Heliopause on http://127.0.0.1:{httpd.server_address[1]}/api/state (Ctrl-C stops)", flush=True)
+    print(f"Heliopause on http://127.0.0.1:{httpd.server_address[1]}/ (Ctrl-C stops)", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
