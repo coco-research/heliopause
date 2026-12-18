@@ -1,0 +1,1 @@
+{"fixture": "loop-l5", "expected_status": 200, "path": "/api/state"}
