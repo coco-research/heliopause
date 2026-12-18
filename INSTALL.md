@@ -41,47 +41,12 @@ Ask the human which option they want. Use option 1 whenever the human says the m
 
 ### Option 1: Download the release (use this on managed or work machines)
 
-Download the release's four files from <https://github.com/coco-research/heliopause/releases/tag/v1.0.0>: `heliopause-v1.0.0.zip`, its `.sha256`, `heliopause-v1.0.0.manifest` and `heliopause-v1.0.0.manifest.sig`.
-
-Then go to the folder the four files were downloaded to (replace `~/Downloads` with that folder):
-
-```bash
-cd ~/Downloads
-```
-
-Before you unzip, check the download is ours. You need OpenSSH 8.1 or later. Recent macOS versions include it; check with `ssh -V`.
-
-<details>
-<summary>Manual verification command (SHA-256 and ssh-keygen)</summary>
-
-In the folder with the four files, run:
-
-```
-shasum -a 256 -c --status heliopause-v1.0.0.zip.sha256 &&
-echo 'atlas-release namespaces="atlas-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArkj2zdOYSu0g8yfYV7Vru1PD1bUM/CKUUZ+QX2bXEV' > heliopause-allowed-signers &&
-ssh-keygen -Y verify -f heliopause-allowed-signers -I atlas-release -n atlas-release -s heliopause-v1.0.0.manifest.sig < heliopause-v1.0.0.manifest > /dev/null &&
-grep -qF "\"sha256\": \"$(shasum -a 256 heliopause-v1.0.0.zip | cut -c1-64)\"" heliopause-v1.0.0.manifest &&
-grep -qF '"filename": "heliopause-v1.0.0.zip"' heliopause-v1.0.0.manifest &&
-echo "Verified: heliopause-v1.0.0.zip is the signed v1.0.0 release." ||
-{ echo "NOT VERIFIED: do not unzip. See SECURITY.md." >&2; false; }
-```
-
-It should print `Verified: heliopause-v1.0.0.zip is the signed v1.0.0 release.` If it doesn't, don't unzip, and see SECURITY.md.
-
-</details>
-
-Only after it prints the Verified line, unzip:
-
-```bash
-unzip -q heliopause-v1.0.0.zip -d ~
-```
-
-Success: the check prints `Verified: heliopause-v1.0.0.zip is the signed v1.0.0 release.` Anything else: stop and don't unzip. `unzip` creates `~/Heliopause`. This path uses no git.
+Status: release zips for this version are not published on GitHub Releases yet. If this is a managed or work machine that requires a release zip instead of git clone, stop here and wait for the published release.
 
 ### Option 2: Clone (personal machines)
 
 ```bash
-git clone --branch v1.0.0 --depth 1 https://github.com/coco-research/heliopause ~/Heliopause
+git clone --depth 1 https://github.com/coco-research/heliopause ~/Heliopause
 ```
 
 The repository is public. There is no sign-in and no token.
@@ -201,7 +166,7 @@ Tell the human both commands finished, and that the folder stays until they dele
 
 ## 10. Updating later
 
-Option 1 (release download): download the next release the same way, as in step 2.
+Option 1 (release download): available once release zips are published on GitHub Releases.
 
 Option 2 (clone):
 
