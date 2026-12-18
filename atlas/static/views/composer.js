@@ -57,7 +57,6 @@
       initialFocus: !opts.delivered,
       live: null
     };
-    if (!opts.state && opts.delivered) state.delivered = opts.delivered;
 
     var box = el("div", "compose");
     var fields = el("div", "fields");
