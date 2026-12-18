@@ -1,0 +1,10 @@
+{
+  "agent": "claude",
+  "budget": {
+    "minutes_per_turn": 20,
+    "turns_per_day": 1
+  },
+  "held_out": "rsi/heldout",
+  "score_cmd": "python3 -B rsi/heldout/loop_score.py --held-out rsi/heldout",
+  "v": 1
+}
