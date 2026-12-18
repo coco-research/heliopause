@@ -126,6 +126,27 @@ def test_public_tree_ships_connect() -> None:
     assert "tests/test_connect.py" not in drops
 
 
+def _is_dropped(rel: str, drops: list[str]) -> bool:
+    return any(rel == drop or rel.startswith(drop + "/") for drop in drops)
+
+
+def test_public_tree_ships_demo_serve() -> None:
+    drops, _ = _exclude((ROOT / ".public-exclude").read_text(encoding="utf-8"))
+    assert not _is_dropped("scripts/demo_serve.py", drops)
+
+
+def test_scripts_are_excluded_or_allowed() -> None:
+    scripts_allowed = {"scripts/demo_serve.py"}
+    drops, _ = _exclude((ROOT / ".public-exclude").read_text(encoding="utf-8"))
+    tracked = subprocess.check_output(
+        ["git", "-C", str(ROOT), "ls-files", "scripts"],
+        text=True,
+    ).splitlines()
+    assert tracked
+    unaccounted = [rel for rel in tracked if rel not in scripts_allowed and not _is_dropped(rel, drops)]
+    assert unaccounted == [], f"tracked scripts neither excluded nor allowed: {unaccounted}"
+
+
 def _atlas_modules(path: Path) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     names: set[str] = set()
@@ -281,6 +302,8 @@ def _release_zip_body(tmp_path: Path, key: Path, agent: dict[str, str]) -> None:
         assert (tree / rel).read_text(encoding="utf-8") == "{}\n"
     assert any(item == "demo/generic" or item.startswith("demo/generic/") for item in paths)
     assert (tree / "demo" / "generic" / "atlas.json").is_file()
+    assert "scripts/demo_serve.py" in paths
+    assert (tree / "scripts" / "demo_serve.py").is_file()
     assert not any(item == "demo/home" or item.startswith("demo/home/") for item in paths)
     assert (tree / "atlas").is_dir()
     assert (tree / "README.md").is_file()
