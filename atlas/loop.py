@@ -349,7 +349,18 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
 
         return found.run_found(rest)
 
-    cmds = {"init": run_init, "seal": run_seal, "score": run_score_cmd, "found": _run_found}
+    def _run_turn(rest: Optional[List[str]] = None) -> int:
+        from atlas import turn
+
+        return turn.run_turn(rest)
+
+    cmds = {
+        "init": run_init,
+        "seal": run_seal,
+        "score": run_score_cmd,
+        "found": _run_found,
+        "turn": _run_turn,
+    }
     if not args or args[0] in ("-h", "--help"):
         print("heliopause loop subcommands: " + ", ".join(cmds))
         return 0
