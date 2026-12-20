@@ -299,7 +299,8 @@ pub fn read(root: &Path, rel: &str, cap: u64) -> Result<Option<Vec<u8>>, FsError
             format!("it is larger than {cap} bytes"),
         ));
     }
-    let (mut out, mut buf, mut total) = (Vec::new(), [0u8; 64 * 1024], 0u64);
+    let cap_hint = usize::try_from(meta.len()).unwrap_or(0);
+    let (mut out, mut buf, mut total) = (Vec::with_capacity(cap_hint), [0u8; 64 * 1024], 0u64);
     loop {
         let n = file.read(&mut buf).at(&shown)?;
         if n == 0 {
@@ -316,13 +317,13 @@ pub fn read(root: &Path, rel: &str, cap: u64) -> Result<Option<Vec<u8>>, FsError
     }
 }
 
-fn next_tmp(target: &str) -> String {
+fn next_tmp() -> String {
     let ns = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
+        .map(|d| d.as_nanos() as u64)
         .unwrap_or(0);
     format!(
-        ".{target}.hp-tmp.{}.{ns:x}.{:x}",
+        ".hp-tmp.{}.{ns:x}.{:x}",
         std::process::id(),
         TMP_SEQ.fetch_add(1, Ordering::Relaxed)
     )
@@ -373,14 +374,14 @@ pub fn write(
                     "file already exists",
                 ));
             }
-            (mode.unwrap_or(meta.mode() & 0o7777), true)
+            (mode.unwrap_or(meta.mode() & 0o777), true)
         }
         None => (mode.unwrap_or(DEFAULT_FILE_MODE), false),
     };
     let fl = sys::O_WRONLY | sys::O_CREAT | sys::O_EXCL;
     let (tmp_name, mut file) = (0..16)
         .find_map(|_| {
-            let cand = next_tmp(name);
+            let cand = next_tmp();
             match sys::openat_file(&dfd, &cand, fl, Some(DEFAULT_FILE_MODE)) {
                 Ok(f) => Some(Ok((cand, f))),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => None,
@@ -430,9 +431,9 @@ pub fn write(
 pub fn chmod(root: &Path, rel: &str, mode: u32, folder: bool) -> Result<(), FsError> {
     let parts = parts_of(rel)?;
     if folder {
-        let base = resolve_root(root, false, DEFAULT_DIR_MODE)?;
+        let (base, root_fd) = resolve_root(root, false, DEFAULT_DIR_MODE)?;
         let shown = shown_path(&base, &parts);
-        open_dirs(&base, &parts, false, &shown, DEFAULT_DIR_MODE, None)?
+        open_dirs(root_fd, &parts, false, &shown, DEFAULT_DIR_MODE, None)?
             .fchmod(mode)
             .at(&shown)
     } else {

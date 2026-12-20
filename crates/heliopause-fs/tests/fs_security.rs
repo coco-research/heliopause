@@ -129,6 +129,33 @@ fn fs_error_source_and_root_mode_masking() {
 }
 
 #[test]
+fn write_strips_special_bits_and_handles_long_filename() {
+    let td = TempDir::new("special-long");
+    let root = td.0.join("lab");
+    write(&root, "target.txt", b"v1", None, false).unwrap();
+    chmod(&root, "target.txt", 0o1644, false).unwrap();
+    assert_eq!(
+        fs::metadata(root.join("target.txt")).unwrap().mode() & 0o7777,
+        0o1644
+    );
+    write(&root, "target.txt", b"v2", None, false).unwrap();
+    assert_eq!(
+        fs::metadata(root.join("target.txt")).unwrap().mode() & 0o7777,
+        0o644
+    );
+
+    let long_name = "a".repeat(230);
+    assert_eq!(
+        write(&root, &long_name, b"ok", None, true).unwrap(),
+        WriteOutcome::Created
+    );
+    assert_eq!(
+        read(&root, &long_name, DEFAULT_READ_CAP).unwrap(),
+        Some(b"ok".to_vec())
+    );
+}
+
+#[test]
 fn workspace_manifests_have_zero_http_client_crates_and_apache_license() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = fs::read_to_string(dir.join("../../Cargo.toml")).unwrap();
