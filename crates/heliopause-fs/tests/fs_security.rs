@@ -1,6 +1,77 @@
 // SPDX-License-Identifier: Apache-2.0
+use heliopause_fs::{check, makedirs, parts_of, DEFAULT_DIR_MODE};
+use std::env;
 use std::fs;
-use std::path::Path;
+use std::os::unix::fs::{symlink, MetadataExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let n = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = env::temp_dir().join(format!("hp-fs-{label}-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("create tempdir");
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn parts_of_refuses_traversal_absolute_and_invalid_segments() {
+    for bad in [
+        "",
+        "/etc/passwd",
+        "..",
+        ".",
+        "a/../b",
+        "a/./b",
+        "a//b",
+        "a/",
+        "/a",
+        "a\\b",
+        "a\0b",
+    ] {
+        assert!(
+            parts_of(bad).unwrap_err().is_refused(),
+            "expected Refused for {bad:?}"
+        );
+    }
+    assert_eq!(parts_of("a/b/c.json").unwrap(), vec!["a", "b", "c.json"]);
+}
+
+#[test]
+fn makedirs_and_check_refuse_symlink_directory() {
+    let td = TempDir::new("check-symdir");
+    let (root, outside) = (td.0.join("lab"), td.0.join("outside"));
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    symlink(&outside, root.join("escape")).unwrap();
+
+    assert_eq!(
+        makedirs(&root, "nested/sub", DEFAULT_DIR_MODE).unwrap(),
+        vec!["nested", "nested/sub"]
+    );
+    assert_eq!(
+        fs::metadata(root.join("nested/sub")).unwrap().mode() & 0o777,
+        DEFAULT_DIR_MODE
+    );
+    assert!(check(&root, "nested/sub", true).unwrap());
+    assert!(!check(&root, "nested/sub/missing", false).unwrap());
+    assert!(check(&root, "escape", true).unwrap_err().is_refused());
+    assert!(makedirs(&root, "escape/sub", DEFAULT_DIR_MODE)
+        .unwrap_err()
+        .is_refused());
+}
 
 #[test]
 fn workspace_manifests_have_zero_http_client_crates_and_apache_license() {
