@@ -259,10 +259,12 @@ def test_mark_does_not_run_programs_from_the_repo_config(tmp_path: Path, monkeyp
     lab, proj = _lab(tmp_path)
     ran = tmp_path / "RAN"
     fake = tmp_path / "fakegpg"
+    # Drain stdin before exiting so git does not hit EPIPE writing the commit payload.
     fake.write_text(
         "#!/bin/sh\n"
         f"touch '{ran}'\n"
-        "case \" $* \" in *\" -bsau \"*) printf '%s\\n' '-----BEGIN PGP SIGNATURE-----' x '-----END PGP SIGNATURE-----'; "
+        "case \" $* \" in *\" -bsau \"*) cat >/dev/null; "
+        "printf '%s\\n' '-----BEGIN PGP SIGNATURE-----' x '-----END PGP SIGNATURE-----'; "
         "echo '[GNUPG:] SIG_CREATED ' >&2;; esac\nexit 0\n",
         encoding="utf-8",
     )
@@ -270,9 +272,11 @@ def test_mark_does_not_run_programs_from_the_repo_config(tmp_path: Path, monkeyp
     env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     git = ["git", "-C", str(proj)]
     subprocess.run(git + ["init", "-q"], check=True, env=env)
+    msg = tmp_path / "msg"
+    msg.write_text("signed fixture\n\n" + "x" * 200_000 + "\n", encoding="utf-8")
     subprocess.run(
         git + ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", f"gpg.program={fake}", "-c", "user.signingkey=X",
-               "commit", "-q", "-S", "--allow-empty", "-m", "signed fixture"],
+               "commit", "-q", "-S", "--allow-empty", "-F", str(msg)],
         check=True, env=env,
     )
     subprocess.run(git + ["config", "log.showSignature", "true"], check=True, env=env)
