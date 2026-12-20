@@ -5,6 +5,8 @@
 //! with `O_NOFOLLOW` and fail closed on symlinks, non-regular entries, or `st_nlink > 1`.
 //! New files default to `0600`; created folders default to exact `0700`.
 
+pub mod paths;
+pub mod scrub;
 mod sys;
 
 use std::fmt;
