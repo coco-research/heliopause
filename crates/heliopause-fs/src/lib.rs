@@ -471,21 +471,18 @@ pub fn rename(root: &Path, src: &str, dst: &str, replace: bool) -> Result<(), Fs
     let (_, smeta) = open_ro(&sfd, sname, &sshown)?
         .ok_or_else(|| kind_err(&sshown, io::ErrorKind::NotFound, "not found"))?;
     check_regular(&smeta, &sshown)?;
-    match open_ro(&dfd, dname, &dshown) {
-        Ok(None) => {}
-        Ok(Some(_)) if !replace => {
-            return Err(kind_err(
-                &dshown,
-                io::ErrorKind::AlreadyExists,
-                "already exists",
-            ))
+    if !replace {
+        sys::linkat_nf(&sfd, sname, &dfd, dname).at(&dshown)?;
+        if let Err(e) = sys::unlinkat_e(&sfd, sname, false) {
+            let _ = sys::unlinkat_e(&dfd, dname, false);
+            return Err(FsError::io(&sshown, e));
         }
-        Ok(Some((_, dm))) if dm.is_dir() => {
-            return Err(FsError::refused(&dshown, "it is a folder"))
-        }
-        Ok(Some(_)) => {}
-        Err(e) if e.is_refused() && replace => {}
-        Err(e) => return Err(e),
+        return Ok(());
+    }
+    match open_ro(&dfd, dname, &dshown)? {
+        None => {}
+        Some((_, dm)) if dm.is_dir() => return Err(FsError::refused(&dshown, "it is a folder")),
+        Some((_, dm)) => check_regular(&dm, &dshown)?,
     }
     sys::renameat_e(&sfd, sname, &dfd, dname).at(&dshown)
 }

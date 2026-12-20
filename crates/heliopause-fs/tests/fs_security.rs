@@ -250,6 +250,49 @@ fn write_strips_special_bits_and_handles_long_filename() {
 }
 
 #[test]
+fn rename_atomic_non_clobber_and_refuses_link_dest_on_replace() {
+    let td = TempDir::new("rename-sec");
+    let (root, outside) = (td.0.join("lab"), td.0.join("outside.txt"));
+    makedirs(&root, "dst", DEFAULT_DIR_MODE).unwrap();
+    fs::write(&outside, b"keep").unwrap();
+    write(&root, "src.txt", b"new", None, true).unwrap();
+    write(&root, "existing.txt", b"old", None, true).unwrap();
+    symlink(&outside, root.join("sym.txt")).unwrap();
+    fs::hard_link(&outside, root.join("hard.txt")).unwrap();
+
+    assert_eq!(
+        rename(&root, "src.txt", "existing.txt", false)
+            .unwrap_err()
+            .io_kind(),
+        Some(io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(
+        read(&root, "existing.txt", 64).unwrap(),
+        Some(b"old".to_vec())
+    );
+    assert_eq!(read(&root, "src.txt", 64).unwrap(), Some(b"new".to_vec()));
+    assert!(rename(&root, "src.txt", "sym.txt", true)
+        .unwrap_err()
+        .is_refused());
+    assert!(rename(&root, "src.txt", "hard.txt", true)
+        .unwrap_err()
+        .is_refused());
+    assert_eq!(fs::read(&outside).unwrap(), b"keep");
+
+    rename(&root, "src.txt", "dst/moved.txt", false).unwrap();
+    assert_eq!(read(&root, "src.txt", 64).unwrap(), None);
+    assert_eq!(
+        read(&root, "dst/moved.txt", 64).unwrap(),
+        Some(b"new".to_vec())
+    );
+    rename(&root, "dst/moved.txt", "existing.txt", true).unwrap();
+    assert_eq!(
+        read(&root, "existing.txt", 64).unwrap(),
+        Some(b"new".to_vec())
+    );
+}
+
+#[test]
 fn workspace_manifests_have_zero_http_client_crates_and_apache_license() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = fs::read_to_string(dir.join("../../Cargo.toml")).unwrap();
