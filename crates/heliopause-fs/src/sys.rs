@@ -47,6 +47,8 @@ mod os {
     pub(crate) const O_DIRECTORY: c_int = 0o200000;
     #[cfg(target_arch = "x86_64")]
     pub(crate) const O_NOFOLLOW: c_int = 0o400000;
+    // Linux arch/arm64/include/uapi/asm/fcntl.h (intentionally != asm-generic/x86_64):
+    // O_DIRECTORY is 040000 (not 0200000) and O_NOFOLLOW is 0100000 (not 0400000).
     #[cfg(target_arch = "aarch64")]
     pub(crate) const O_DIRECTORY: c_int = 0o40000;
     #[cfg(target_arch = "aarch64")]
@@ -69,11 +71,13 @@ extern "C" {
 pub(crate) struct OwnedDirFd(RawFd);
 impl OwnedDirFd {
     pub(crate) fn fchmod(&self, mode: u32) -> io::Result<()> {
+        // SAFETY: self.0 is a live, exclusively owned directory fd.
         ok(unsafe { fchmod(self.0, mode as c_uint) }).map(|_| ())
     }
 }
 impl Drop for OwnedDirFd {
     fn drop(&mut self) {
+        // SAFETY: self.0 is uniquely owned by this value and closed exactly once on drop.
         unsafe { close(self.0) };
     }
 }
@@ -90,16 +94,35 @@ fn cstr(b: &[u8]) -> io::Result<CString> {
     CString::new(b).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"))
 }
 
+fn validate_component(name: &str) -> io::Result<CString> {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\0') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid path component",
+        ));
+    }
+    cstr(name.as_bytes())
+}
+
 pub(crate) fn open_root(path: &Path) -> io::Result<OwnedDirFd> {
     let p = cstr(path.as_os_str().as_bytes())?;
+    // SAFETY: p is a valid NUL-terminated CString and O_CREAT is not set.
     ok(unsafe { open(p.as_ptr(), O_RDONLY | O_DIRECTORY | O_CLOEXEC) }).map(OwnedDirFd)
 }
 
 fn openat_nf(dir: &OwnedDirFd, name: &str, flags: c_int, mode: Option<u32>) -> io::Result<RawFd> {
-    let n = cstr(name.as_bytes())?;
+    let n = validate_component(name)?;
+    if (flags & O_CREAT) != 0 && mode.is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "openat with O_CREAT requires mode",
+        ));
+    }
     let fl = flags | O_NOFOLLOW | O_CLOEXEC;
     ok(match mode {
+        // SAFETY: dir.0 is live, n is NUL-terminated, and mode is passed as c_uint.
         Some(m) => unsafe { openat(dir.0, n.as_ptr(), fl, m as c_uint) },
+        // SAFETY: dir.0 is live, n is NUL-terminated, and O_CREAT is absent (checked above).
         None => unsafe { openat(dir.0, n.as_ptr(), fl) },
     })
 }
@@ -114,11 +137,13 @@ pub(crate) fn openat_file(
     flags: c_int,
     mode: Option<u32>,
 ) -> io::Result<File> {
+    // SAFETY: openat_nf returned a freshly opened, exclusively owned fd from the kernel.
     openat_nf(dir, name, flags, mode).map(|fd| unsafe { File::from_raw_fd(fd) })
 }
 
 pub(crate) fn mkdirat_dir(dir: &OwnedDirFd, name: &str, mode: u32) -> io::Result<()> {
-    let n = cstr(name.as_bytes())?;
+    let n = validate_component(name)?;
+    // SAFETY: dir.0 is a live owned fd and n is a valid NUL-terminated CString.
     ok(unsafe { mkdirat(dir.0, n.as_ptr(), mode as c_uint) }).map(|_| ())
 }
 
@@ -127,17 +152,20 @@ pub(crate) fn fchmod_file(file: &File, mode: u32) -> io::Result<()> {
 }
 
 pub(crate) fn linkat_nf(od: &OwnedDirFd, on: &str, nd: &OwnedDirFd, nn: &str) -> io::Result<()> {
-    let (co, cn) = (cstr(on.as_bytes())?, cstr(nn.as_bytes())?);
+    let (co, cn) = (validate_component(on)?, validate_component(nn)?);
+    // SAFETY: od.0/nd.0 are live owned fds and co/cn are valid NUL-terminated CStrings.
     ok(unsafe { linkat(od.0, co.as_ptr(), nd.0, cn.as_ptr(), 0) }).map(|_| ())
 }
 
 pub(crate) fn renameat_e(od: &OwnedDirFd, on: &str, nd: &OwnedDirFd, nn: &str) -> io::Result<()> {
-    let (co, cn) = (cstr(on.as_bytes())?, cstr(nn.as_bytes())?);
+    let (co, cn) = (validate_component(on)?, validate_component(nn)?);
+    // SAFETY: od.0/nd.0 are live owned fds and co/cn are valid NUL-terminated CStrings.
     ok(unsafe { renameat(od.0, co.as_ptr(), nd.0, cn.as_ptr()) }).map(|_| ())
 }
 
 pub(crate) fn unlinkat_e(dir: &OwnedDirFd, name: &str, is_dir: bool) -> io::Result<()> {
-    let n = cstr(name.as_bytes())?;
+    let n = validate_component(name)?;
+    // SAFETY: dir.0 is a live owned fd and n is a valid NUL-terminated CString.
     ok(unsafe { unlinkat(dir.0, n.as_ptr(), if is_dir { AT_REMOVEDIR } else { 0 }) }).map(|_| ())
 }
 
@@ -218,5 +246,38 @@ mod tests {
         unlinkat_e(&sub, "moved", false).unwrap();
         unlinkat_e(&root, "sub", true).unwrap();
         assert!(!is_no_link(&io::Error::from_raw_os_error(ELOOP)));
+    }
+
+    #[test]
+    fn openat_creat_requires_mode() {
+        let td = Dir::new("creat-mode");
+        let root = open_root(&td.0).unwrap();
+        let err = openat_nf(&root, "missing", O_WRONLY | O_CREAT, None).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(!td.0.join("missing").exists());
+    }
+
+    #[test]
+    fn validate_component_rejects_bad_names() {
+        for bad in ["", ".", "..", "a/b", "a\0b"] {
+            assert_eq!(
+                validate_component(bad).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput,
+                "expected InvalidInput for {bad:?}"
+            );
+        }
+        assert_eq!(validate_component("ok.txt").unwrap().to_str(), Ok("ok.txt"));
+        let td = Dir::new("bad-comp");
+        let root = open_root(&td.0).unwrap();
+        for res in [
+            mkdirat_dir(&root, "..", 0o700),
+            linkat_nf(&root, "..", &root, "b"),
+            linkat_nf(&root, "a", &root, ".."),
+            renameat_e(&root, "..", &root, "b"),
+            renameat_e(&root, "a", &root, ".."),
+            unlinkat_e(&root, "..", false),
+        ] {
+            assert_eq!(res.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        }
     }
 }
