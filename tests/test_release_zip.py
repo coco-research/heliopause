@@ -231,7 +231,8 @@ def _release_zip_body(tmp_path: Path, key: Path, agent: dict[str, str]) -> None:
     # clone has committed files only. The pack reads this checkout's rules.
     shutil.copy(ROOT / ".public-exclude", clone / ".public-exclude")
     shutil.copy(ROOT / "scripts" / "release-zip.sh", clone / "scripts" / "release-zip.sh")
-    subprocess.run(["git", "tag", "t-test"], cwd=clone, check=True)
+    git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-c", "tag.gpgsign=false", "tag", "t-test"], cwd=clone, check=True, env=git_env)
 
     out = tmp_path / "out"
     out.mkdir()
@@ -429,15 +430,20 @@ def test_release_zip_refuses_newline_name(tmp_path: Path) -> None:
         input=f"100644 blob {blob}\tbad\nname\0".encode(),
     ).decode().strip()
     env = os.environ.copy()
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_AUTHOR_NAME"] = "t"
     env["GIT_AUTHOR_EMAIL"] = "t@example.com"
     env["GIT_COMMITTER_NAME"] = "t"
     env["GIT_COMMITTER_EMAIL"] = "t@example.com"
     commit = subprocess.check_output(
-        ["git", "-C", str(repo), "commit-tree", tree, "-m", "nl"],
+        ["git", "-c", "commit.gpgsign=false", "-C", str(repo), "commit-tree", tree, "-m", "nl"],
         env=env,
     ).decode().strip()
-    subprocess.run(["git", "-C", str(repo), "tag", "v1", commit], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "tag.gpgsign=false", "-C", str(repo), "tag", "v1", commit],
+        check=True, capture_output=True, env=env,
+    )
     out = tmp_path / "out"
     proc = _run_release(tmp_path, repo, out)
     assert proc.returncode != 0, proc.stdout + proc.stderr

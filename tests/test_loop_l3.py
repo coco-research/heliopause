@@ -10,7 +10,11 @@ FAKE_HARNESS = ROOT / "tests" / "fixtures" / "fake-harness"
 
 
 def _git(cwd: Path, *args: str) -> str:
-    res = subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True)
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    res = subprocess.run(
+        ["git", "-c", "commit.gpgsign=false", "-C", str(cwd), *args],
+        check=True, capture_output=True, text=True, env=env,
+    )
     return res.stdout.strip()
 
 
@@ -18,6 +22,8 @@ def _cli(home: Path, cwd: Path, path_prefix: Path, *args: str) -> subprocess.Com
     env = {
         **os.environ,
         "HOME": str(home),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONPATH": str(ROOT),
         "PATH": f"{path_prefix}{os.pathsep}{os.environ.get('PATH', '')}",
@@ -498,3 +504,12 @@ def test_turn_failing_commit_hook_drops_turn_with_commit_failed_reason(tmp_path:
     assert _git(repo, "branch", "--list", "heliopause/turn-1") == ""
     rows = [json.loads(line) for line in (repo / ".heliopause" / "turns.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
     assert len(rows) == 1 and rows[0]["reason"] == "commit_failed"
+
+
+def test_git_helper_ignores_host_gpgsign_config(tmp_path: Path, monkeypatch) -> None:
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text("[commit]\n\tgpgsign = true\n[tag]\n\tgpgsign = true\n[gpg]\n\tprogram = /usr/bin/false\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    _home, repo = _setup_repo(tmp_path, _BASE_SCORE)
+    assert _git(repo, "rev-parse", "--verify", "HEAD")
