@@ -56,7 +56,14 @@ impl fmt::Display for FsError {
         }
     }
 }
-impl std::error::Error for FsError {}
+impl std::error::Error for FsError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            Self::Refused { .. } => None,
+        }
+    }
+}
 
 trait IoAt<T> {
     fn at(self, path: &str) -> Result<T, FsError>;
@@ -82,17 +89,22 @@ pub fn parts_of(rel: &str) -> Result<Vec<&str>, FsError> {
     Ok(parts)
 }
 
-fn resolve_root(root: &Path, create: bool, mode: u32) -> Result<PathBuf, FsError> {
+fn resolve_root(
+    root: &Path,
+    create: bool,
+    mode: u32,
+) -> Result<(PathBuf, sys::OwnedDirFd), FsError> {
     let lbl = root.display().to_string();
-    if create && !root.is_dir() {
+    let created = create && !root.is_dir();
+    if created {
         fs::create_dir_all(root).at(&lbl)?;
-        let base = fs::canonicalize(root).at(&lbl)?;
-        if (mode & 0o077) == 0 {
-            sys::open_root(&base).at(&lbl)?.fchmod(mode).at(&lbl)?;
-        }
-        return Ok(base);
     }
-    fs::canonicalize(root).at(&lbl)
+    let base = fs::canonicalize(root).at(&lbl)?;
+    let fd = sys::open_root(&base).at(&lbl)?;
+    if created {
+        fd.fchmod(mode & 0o777).at(&lbl)?;
+    }
+    Ok((base, fd))
 }
 
 fn shown_path(base: &Path, parts: &[&str]) -> String {
@@ -123,14 +135,13 @@ fn map_file_err(err: io::Error, shown: &str) -> FsError {
 }
 
 fn open_dirs(
-    base: &Path,
+    mut fd: sys::OwnedDirFd,
     parts: &[&str],
     create: bool,
     shown: &str,
     mode: u32,
     mut made: Option<&mut Vec<String>>,
 ) -> Result<sys::OwnedDirFd, FsError> {
-    let mut fd = sys::open_root(base).at(shown)?;
     for (i, part) in parts.iter().enumerate() {
         let mut fresh = false;
         fd = match sys::openat_dir(&fd, part) {
@@ -189,16 +200,16 @@ fn open_ro(
 
 pub fn makedirs(root: &Path, rel: &str, mode: u32) -> Result<Vec<String>, FsError> {
     let parts = parts_of(rel)?;
-    let base = resolve_root(root, true, mode)?;
+    let (base, root_fd) = resolve_root(root, true, mode)?;
     let shown = shown_path(&base, &parts);
     let mut made = Vec::new();
-    let _ = open_dirs(&base, &parts, true, &shown, mode, Some(&mut made))?;
+    let _ = open_dirs(root_fd, &parts, true, &shown, mode, Some(&mut made))?;
     Ok(made)
 }
 
 pub fn check(root: &Path, rel: &str, folder: bool) -> Result<bool, FsError> {
     let parts = parts_of(rel)?;
-    let base = match resolve_root(root, false, DEFAULT_DIR_MODE) {
+    let (base, root_fd) = match resolve_root(root, false, DEFAULT_DIR_MODE) {
         Ok(b) => b,
         Err(e) if e.io_kind() == Some(io::ErrorKind::NotFound) => return Ok(false),
         Err(e) => return Err(e),
@@ -209,7 +220,7 @@ pub fn check(root: &Path, rel: &str, folder: bool) -> Result<bool, FsError> {
     } else {
         &parts[..parts.len() - 1]
     };
-    let dfd = match open_dirs(&base, dirs, false, &shown, DEFAULT_DIR_MODE, None) {
+    let dfd = match open_dirs(root_fd, dirs, false, &shown, DEFAULT_DIR_MODE, None) {
         Ok(fd) => fd,
         Err(e) if e.io_kind() == Some(io::ErrorKind::NotFound) => return Ok(false),
         Err(e) => return Err(e),

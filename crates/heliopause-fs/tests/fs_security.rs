@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-use heliopause_fs::{check, makedirs, parts_of, DEFAULT_DIR_MODE};
+use heliopause_fs::{check, makedirs, parts_of, FsError, DEFAULT_DIR_MODE};
 use std::env;
+use std::error::Error;
 use std::fs;
+use std::io;
 use std::os::unix::fs::{symlink, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -71,6 +73,17 @@ fn makedirs_and_check_refuse_symlink_directory() {
     assert!(makedirs(&root, "escape/sub", DEFAULT_DIR_MODE)
         .unwrap_err()
         .is_refused());
+}
+
+#[test]
+fn fs_error_source_and_root_mode_masking() {
+    let io_err = FsError::io("x", io::Error::new(io::ErrorKind::NotFound, "gone"));
+    assert!(io_err.source().is_some());
+    assert!(FsError::refused("x", "no").source().is_none());
+    let td = TempDir::new("root-mode");
+    let root = td.0.join("fresh");
+    makedirs(&root, "child", 0o1750).unwrap();
+    assert_eq!(fs::metadata(&root).unwrap().mode() & 0o7777, 0o750);
 }
 
 #[test]
