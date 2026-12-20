@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img alt="Available now" src="https://img.shields.io/badge/status-available%20now-5F5F58?style=flat-square">
+  <img alt="Early preview" src="https://img.shields.io/badge/status-early%20preview-5F5F58?style=flat-square">
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-5F5F58?style=flat-square"></a>
   <img alt="Python 3.9 or newer" src="https://img.shields.io/badge/python-3.9%2B-5F5F58?style=flat-square">
   <img alt="Runs locally" src="https://img.shields.io/badge/runs-127.0.0.1%20only-5F5F58?style=flat-square">
@@ -48,7 +48,7 @@ Heliopause by Coco Research gives your AI tools a Lead and roles, like a small c
 
 ## What it isn't
 
-- **Not a cloud service.** There's no account, no telemetry, and no remote sync. The server binds `127.0.0.1` only.
+- **Not a cloud service.** There is no account and no Heliopause server. The page is served on `127.0.0.1` only. Heliopause itself makes no network calls except the optional read-only GitHub lookups under Privacy; the AI tools it starts have their own network traffic.
 - **Not finished.** This is an early preview. The command is still called `atlas` in this version, and the Python package folder is `atlas/`.
 
 ## Quick start
@@ -76,7 +76,7 @@ python3 -B -m atlas doctor
 
 `hooks: not connected` and `memory: not included in this build` are expected in this version. The plugin carries the hook.
 
-On a managed computer, use option 1 in [INSTALL.md](INSTALL.md) (download the v1.0.0 release and check its sha256).
+On a managed computer, read option 1 in [INSTALL.md](INSTALL.md) first (release zips for this version are not published on GitHub Releases yet).
 
 ## What it reads and writes
 
@@ -121,38 +121,13 @@ Apart from the `gh` lookups above and the AI tools it starts for you, Heliopause
 
 ## Privacy
 
-- Local only. The page is served on `127.0.0.1:4300`, and Heliopause sends nothing of its own anywhere.
+- The page is served on `127.0.0.1:4300`. Heliopause's own code makes no network calls other than the optional GitHub lookups below.
 - If you turn GitHub on in `~/atlas-lab/atlas.json`, it asks GitHub for the open pull requests and checks of the repos listed there, read-only, through your own `gh` command.
 - The server rejects other host headers.
-- No telemetry, no remote sync, no analytics.
+- Heliopause adds no analytics or usage reporting and no remote sync. The AI tools you use with it keep their own model providers and policies.
 - It never reads key files, `~/.secrets`, or any `.env`.
 - Token-shaped strings are redacted before any text reaches the page.
 - A few optional commands can hand a task to an agent tool you already have, only when you run them.
-
-## Verifying releases
-
-Release zips come with a signed manifest. The signing key fingerprint is `SHA256:BhX36VYf09D8ozPzKQ76hAQEQjJ75y6pR+O4UNkeQCw` (ED25519). Compare it with the release notes.
-
-Before you unzip, check the download is ours. You need OpenSSH 8.1 or later. Recent macOS versions include it; check with `ssh -V`. In the folder with the four files, run:
-
-```
-shasum -a 256 -c --status heliopause-v1.0.0.zip.sha256 &&
-echo 'atlas-release namespaces="atlas-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArkj2zdOYSu0g8yfYV7Vru1PD1bUM/CKUUZ+QX2bXEV' > heliopause-allowed-signers &&
-ssh-keygen -Y verify -f heliopause-allowed-signers -I atlas-release -n atlas-release \
-  -s heliopause-v1.0.0.manifest.sig \
-  < heliopause-v1.0.0.manifest > /dev/null &&
-grep -qF "\"sha256\": \"$(shasum -a 256 heliopause-v1.0.0.zip | cut -c1-64)\"" \
-  heliopause-v1.0.0.manifest &&
-grep -qF '"filename": "heliopause-v1.0.0.zip"' \
-  heliopause-v1.0.0.manifest &&
-echo "Verified: heliopause-v1.0.0.zip is the signed" \
-  "v1.0.0 release." ||
-{ echo "NOT VERIFIED: do not unzip. See SECURITY.md." >&2; false; }
-```
-
-It should print `Verified: heliopause-v1.0.0.zip is the signed v1.0.0 release.` If it doesn't, don't unzip, and see SECURITY.md.
-
-Signing, the trust anchor, and emergency revocation are in [SECURITY.md](SECURITY.md).
 
 ## Run the tests
 
