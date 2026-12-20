@@ -16,7 +16,7 @@ const TOKEN_PREFIXES: &[&str] = &[
     "xoxs-",
 ];
 
-/// Redact credential-shaped tokens and PEM headers before output reaches logs or UI.
+/// Redact credential-shaped tokens and PEM blocks before output reaches logs or UI.
 pub fn redact_secrets(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
@@ -24,7 +24,7 @@ pub fn redact_secrets(input: &str) -> String {
     while i < bytes.len() {
         if input[i..].starts_with("-----BEGIN") {
             out.push_str(REDACTED);
-            i += input[i..].find('\n').unwrap_or(bytes.len() - i);
+            i = skip_pem_block(input, i);
             continue;
         }
         let boundary = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
@@ -40,6 +40,29 @@ pub fn redact_secrets(input: &str) -> String {
         i += ch.len_utf8();
     }
     out
+}
+
+fn is_pem_label_byte(b: u8) -> bool {
+    b.is_ascii_uppercase() || b.is_ascii_digit() || b == b' ' || b == b'-'
+}
+
+fn skip_pem_block(input: &str, start: usize) -> usize {
+    let rest = &input[start..];
+    let line_end = rest.find('\n').unwrap_or(rest.len());
+    let line = rest[..line_end].trim_end_matches('\r');
+    let Some(label) = line
+        .strip_prefix("-----BEGIN ")
+        .and_then(|s| s.find("-----").map(|end| &s[..end]))
+        .filter(|label| !label.trim().is_empty() && label.bytes().all(is_pem_label_byte))
+    else {
+        return start + line_end;
+    };
+    let after_header = start + "-----BEGIN ".len() + label.len() + "-----".len();
+    let end_marker = format!("-----END {label}-----");
+    match input[after_header..].find(&end_marker) {
+        Some(rel) => after_header + rel + end_marker.len(),
+        None => input.len(),
+    }
 }
 
 fn match_prefixed(input: &str, start: usize) -> Option<usize> {
