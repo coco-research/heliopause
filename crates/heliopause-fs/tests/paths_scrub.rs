@@ -93,3 +93,51 @@ fn scrub_redacts_tokens_and_detects_personal_home_paths() {
         vec![concat!("/Us", "ers/alice"), concat!("/ho", "me/bob")]
     );
 }
+
+fn pem_header(label: &str) -> String {
+    format!("{} {label}-----", concat!("-----", "BEGIN"))
+}
+
+fn pem_footer(label: &str) -> String {
+    format!("{} {label}-----", concat!("-----", "END"))
+}
+
+#[test]
+fn scrub_redacts_full_pem_blocks_and_fails_closed() {
+    let hdr = pem_header("RSA PRIVATE KEY");
+    let ftr = pem_footer("RSA PRIVATE KEY");
+    let full = format!("prefix\n{hdr}\nline-one-secret\nline-two-secret\n{ftr}\nsuffix");
+    assert_eq!(redact_secrets(&full), "prefix\n[REDACTED]\nsuffix");
+
+    let crlf = format!("pre\r\n{hdr}\r\nbody-one\r\nbody-two\r\n{ftr}\r\npost");
+    assert_eq!(redact_secrets(&crlf), "pre\r\n[REDACTED]\r\npost");
+
+    let inline = format!("pre {hdr} body-inline {ftr} post");
+    assert_eq!(redact_secrets(&inline), "pre [REDACTED] post");
+
+    let open_hdr = pem_header("OPENSSH PRIVATE KEY");
+    let truncated = format!("keep\n{open_hdr}\ntrunc-line-1\ntrunc-line-2");
+    assert_eq!(redact_secrets(&truncated), "keep\n[REDACTED]");
+
+    let wrong_end = pem_footer("CERTIFICATE");
+    let mismatched = format!("keep\n{hdr}\nstill-secret\n{wrong_end}\ntrailing-secret");
+    assert_eq!(redact_secrets(&mismatched), "keep\n[REDACTED]");
+
+    let pgp_hdr = pem_header("PGP PRIVATE KEY BLOCK");
+    let pgp_ftr = pem_footer("PGP PRIVATE KEY BLOCK");
+    let two = format!(
+        "start\n{hdr}\nkey-a\n{ftr}\nmiddle ok\n{pgp_hdr}\nVersion: test\n\nkey-b\n{pgp_ftr}\nend"
+    );
+    assert_eq!(
+        redact_secrets(&two),
+        "start\n[REDACTED]\nmiddle ok\n[REDACTED]\nend"
+    );
+
+    let cert_hdr = pem_header("CERTIFICATE");
+    let cert_ftr = pem_footer("CERTIFICATE");
+    let cert = format!("a\n{cert_hdr}\ncert-body\n{cert_ftr}\nb");
+    assert_eq!(redact_secrets(&cert), "a\n[REDACTED]\nb");
+
+    let bare = format!("x {} note\nsafe line", concat!("-----", "BEGIN"));
+    assert_eq!(redact_secrets(&bare), "x [REDACTED]\nsafe line");
+}
