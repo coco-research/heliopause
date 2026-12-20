@@ -5,7 +5,6 @@
 //! with `O_NOFOLLOW` and fail closed on symlinks, non-regular entries, or `st_nlink > 1`.
 //! New files default to `0600`; created folders default to exact `0700`.
 
-#[allow(dead_code)]
 mod sys;
 
 use std::fmt;
@@ -414,6 +413,69 @@ pub fn write(
             Err(e) => Err(FsError::io(&shown, e)),
         }
     }
+}
+
+pub fn append(root: &Path, rel: &str, data: &[u8], mode: u32) -> Result<(), FsError> {
+    let parts = parts_of(rel)?;
+    let (dfd, name, shown) = open_parent(root, &parts, true)?;
+    let fl = sys::O_WRONLY | sys::O_APPEND | sys::O_NONBLOCK;
+    let (mut file, created) =
+        match sys::openat_file(&dfd, name, fl | sys::O_CREAT | sys::O_EXCL, Some(mode)) {
+            Ok(f) => (f, true),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (
+                sys::openat_file(&dfd, name, fl, None).map_err(|e| map_file_err(e, &shown))?,
+                false,
+            ),
+            Err(e) => return Err(map_file_err(e, &shown)),
+        };
+    let meta = file.metadata().at(&shown)?;
+    check_regular(&meta, &shown)?;
+    if created && (mode & 0o077) == 0 {
+        sys::fchmod_file(&file, mode).at(&shown)?;
+    }
+    file.write_all(data).at(&shown)
+}
+
+pub fn unlink(root: &Path, rel: &str) -> Result<(), FsError> {
+    let parts = parts_of(rel)?;
+    let (dfd, name, shown) = open_parent(root, &parts, false)?;
+    let (_, meta) = open_ro(&dfd, name, &shown)?
+        .ok_or_else(|| kind_err(&shown, io::ErrorKind::NotFound, "not found"))?;
+    check_regular(&meta, &shown)?;
+    sys::unlinkat_e(&dfd, name, false).at(&shown)
+}
+
+pub fn rmdir(root: &Path, rel: &str) -> Result<(), FsError> {
+    let parts = parts_of(rel)?;
+    let (dfd, name, shown) = open_parent(root, &parts, false)?;
+    let _ = sys::openat_dir(&dfd, name).map_err(|e| map_dir_err(e, &shown, name))?;
+    sys::unlinkat_e(&dfd, name, true).at(&shown)
+}
+
+pub fn rename(root: &Path, src: &str, dst: &str, replace: bool) -> Result<(), FsError> {
+    let (sparts, dparts) = (parts_of(src)?, parts_of(dst)?);
+    let (sfd, sname, sshown) = open_parent(root, &sparts, false)?;
+    let (dfd, dname, dshown) = open_parent(root, &dparts, false)?;
+    let (_, smeta) = open_ro(&sfd, sname, &sshown)?
+        .ok_or_else(|| kind_err(&sshown, io::ErrorKind::NotFound, "not found"))?;
+    check_regular(&smeta, &sshown)?;
+    match open_ro(&dfd, dname, &dshown) {
+        Ok(None) => {}
+        Ok(Some(_)) if !replace => {
+            return Err(kind_err(
+                &dshown,
+                io::ErrorKind::AlreadyExists,
+                "already exists",
+            ))
+        }
+        Ok(Some((_, dm))) if dm.is_dir() => {
+            return Err(FsError::refused(&dshown, "it is a folder"))
+        }
+        Ok(Some(_)) => {}
+        Err(e) if e.is_refused() && replace => {}
+        Err(e) => return Err(e),
+    }
+    sys::renameat_e(&sfd, sname, &dfd, dname).at(&dshown)
 }
 
 pub fn chmod(root: &Path, rel: &str, mode: u32, folder: bool) -> Result<(), FsError> {
