@@ -10,13 +10,23 @@ mod sys;
 
 use std::fmt;
 use std::fs::{self, File, Metadata};
-use std::io;
+use std::io::{self, Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_FILE_MODE: u32 = 0o600;
 pub const DEFAULT_DIR_MODE: u32 = 0o700;
 pub const DEFAULT_READ_CAP: u64 = 64 << 20;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteOutcome {
+    Created,
+    Replaced,
+}
 
 #[derive(Debug)]
 pub enum FsError {
@@ -74,6 +84,19 @@ impl<T> IoAt<T> for io::Result<T> {
     }
 }
 
+struct TmpCleanup<'a> {
+    dfd: &'a sys::OwnedDirFd,
+    name: String,
+    active: bool,
+}
+impl Drop for TmpCleanup<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = sys::unlinkat_e(self.dfd, &self.name, false);
+        }
+    }
+}
+
 /// Validate and split a relative path inside `root` (refuses empty, absolute, `.`, `..`, `\`, NUL).
 pub fn parts_of(rel: &str) -> Result<Vec<&str>, FsError> {
     if rel.is_empty() || rel.starts_with('/') || rel.contains('\\') || rel.contains('\0') {
@@ -87,6 +110,10 @@ pub fn parts_of(rel: &str) -> Result<Vec<&str>, FsError> {
         return Err(FsError::refused(rel, "not a plain path inside the root"));
     }
     Ok(parts)
+}
+
+fn kind_err(shown: &str, kind: io::ErrorKind, msg: &str) -> FsError {
+    FsError::io(shown, io::Error::new(kind, msg))
 }
 
 fn resolve_root(
@@ -168,6 +195,24 @@ fn open_dirs(
     Ok(fd)
 }
 
+fn open_parent<'a>(
+    root: &Path,
+    parts: &[&'a str],
+    create: bool,
+) -> Result<(sys::OwnedDirFd, &'a str, String), FsError> {
+    let (base, root_fd) = resolve_root(root, create, DEFAULT_DIR_MODE)?;
+    let shown = shown_path(&base, parts);
+    let dfd = open_dirs(
+        root_fd,
+        &parts[..parts.len() - 1],
+        create,
+        &shown,
+        DEFAULT_DIR_MODE,
+        None,
+    )?;
+    Ok((dfd, parts[parts.len() - 1], shown))
+}
+
 fn check_regular(meta: &Metadata, shown: &str) -> Result<(), FsError> {
     if meta.file_type().is_symlink() {
         Err(FsError::refused(shown, "it is a symlink"))
@@ -234,5 +279,168 @@ pub fn check(root: &Path, rel: &str, folder: bool) -> Result<bool, FsError> {
             check_regular(&meta, &shown)?;
             Ok(true)
         }
+    }
+}
+
+pub fn read(root: &Path, rel: &str, cap: u64) -> Result<Option<Vec<u8>>, FsError> {
+    let parts = parts_of(rel)?;
+    let (dfd, name, shown) = match open_parent(root, &parts, false) {
+        Ok(t) => t,
+        Err(e) if e.io_kind() == Some(io::ErrorKind::NotFound) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let Some((mut file, meta)) = open_ro(&dfd, name, &shown)? else {
+        return Ok(None);
+    };
+    check_regular(&meta, &shown)?;
+    if meta.len() > cap {
+        return Err(FsError::refused(
+            &shown,
+            format!("it is larger than {cap} bytes"),
+        ));
+    }
+    let cap_hint = usize::try_from(meta.len()).unwrap_or(0);
+    let (mut out, mut buf, mut total) = (Vec::with_capacity(cap_hint), [0u8; 64 * 1024], 0u64);
+    loop {
+        let n = file.read(&mut buf).at(&shown)?;
+        if n == 0 {
+            return Ok(Some(out));
+        }
+        total = total.saturating_add(n as u64);
+        if total > cap {
+            return Err(FsError::refused(
+                &shown,
+                format!("it is larger than {cap} bytes"),
+            ));
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+}
+
+fn next_tmp() -> String {
+    let ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    format!(
+        ".hp-tmp.{}.{ns:x}.{:x}",
+        std::process::id(),
+        TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn create_direct(
+    dfd: &sys::OwnedDirFd,
+    name: &str,
+    data: &[u8],
+    mode: u32,
+    shown: &str,
+) -> Result<(), FsError> {
+    let fl = sys::O_WRONLY | sys::O_CREAT | sys::O_EXCL;
+    let mut f = sys::openat_file(dfd, name, fl, Some(DEFAULT_FILE_MODE)).map_err(|e| {
+        if e.kind() == io::ErrorKind::AlreadyExists {
+            FsError::refused(shown, "something appeared at this path while writing")
+        } else {
+            FsError::io(shown, e)
+        }
+    })?;
+    let res = f
+        .write_all(data)
+        .and_then(|_| sys::fchmod_file(&f, mode))
+        .and_then(|_| f.sync_all())
+        .at(shown);
+    if res.is_err() {
+        let _ = sys::unlinkat_e(dfd, name, false);
+    }
+    res
+}
+
+pub fn write(
+    root: &Path,
+    rel: &str,
+    data: &[u8],
+    mode: Option<u32>,
+    new_only: bool,
+) -> Result<WriteOutcome, FsError> {
+    let parts = parts_of(rel)?;
+    let (dfd, name, shown) = open_parent(root, &parts, true)?;
+    let (target_mode, replacing) = match open_ro(&dfd, name, &shown)? {
+        Some((_, meta)) => {
+            check_regular(&meta, &shown)?;
+            if new_only {
+                return Err(kind_err(
+                    &shown,
+                    io::ErrorKind::AlreadyExists,
+                    "file already exists",
+                ));
+            }
+            (mode.unwrap_or(meta.mode() & 0o777), true)
+        }
+        None => (mode.unwrap_or(DEFAULT_FILE_MODE), false),
+    };
+    let fl = sys::O_WRONLY | sys::O_CREAT | sys::O_EXCL;
+    let (tmp_name, mut file) = (0..16)
+        .find_map(|_| {
+            let cand = next_tmp();
+            match sys::openat_file(&dfd, &cand, fl, Some(DEFAULT_FILE_MODE)) {
+                Ok(f) => Some(Ok((cand, f))),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => None,
+                Err(e) => Some(Err(FsError::io(&shown, e))),
+            }
+        })
+        .unwrap_or_else(|| {
+            Err(kind_err(
+                &shown,
+                io::ErrorKind::AlreadyExists,
+                "temp collision",
+            ))
+        })?;
+    let mut guard = TmpCleanup {
+        dfd: &dfd,
+        name: tmp_name,
+        active: true,
+    };
+    file.write_all(data).at(&shown)?;
+    sys::fchmod_file(&file, target_mode).at(&shown)?;
+    file.sync_all().at(&shown)?;
+    drop(file);
+
+    if replacing {
+        if let Some((_, meta)) = open_ro(&dfd, name, &shown)? {
+            check_regular(&meta, &shown)?;
+        }
+        sys::renameat_e(&dfd, &guard.name, &dfd, name).at(&shown)?;
+        guard.active = false;
+        Ok(WriteOutcome::Replaced)
+    } else {
+        match sys::linkat_nf(&dfd, &guard.name, &dfd, name) {
+            Ok(()) => Ok(WriteOutcome::Created),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(FsError::refused(
+                &shown,
+                "something appeared at this path while writing",
+            )),
+            Err(e) if sys::is_no_link(&e) => {
+                create_direct(&dfd, name, data, target_mode, &shown)?;
+                Ok(WriteOutcome::Created)
+            }
+            Err(e) => Err(FsError::io(&shown, e)),
+        }
+    }
+}
+
+pub fn chmod(root: &Path, rel: &str, mode: u32, folder: bool) -> Result<(), FsError> {
+    let parts = parts_of(rel)?;
+    if folder {
+        let (base, root_fd) = resolve_root(root, false, DEFAULT_DIR_MODE)?;
+        let shown = shown_path(&base, &parts);
+        open_dirs(root_fd, &parts, false, &shown, DEFAULT_DIR_MODE, None)?
+            .fchmod(mode)
+            .at(&shown)
+    } else {
+        let (dfd, name, shown) = open_parent(root, &parts, false)?;
+        let (file, meta) = open_ro(&dfd, name, &shown)?
+            .ok_or_else(|| kind_err(&shown, io::ErrorKind::NotFound, "not found"))?;
+        check_regular(&meta, &shown)?;
+        sys::fchmod_file(&file, mode).at(&shown)
     }
 }

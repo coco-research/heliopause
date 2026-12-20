@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use heliopause_fs::{check, makedirs, parts_of, FsError, DEFAULT_DIR_MODE};
+use heliopause_fs::{
+    check, chmod, makedirs, parts_of, read, write, FsError, WriteOutcome, DEFAULT_DIR_MODE,
+    DEFAULT_FILE_MODE, DEFAULT_READ_CAP,
+};
 use std::env;
 use std::error::Error;
 use std::fs;
@@ -52,6 +55,45 @@ fn parts_of_refuses_traversal_absolute_and_invalid_segments() {
 }
 
 #[test]
+fn write_creates_owner_only_dirs_and_files_and_preserves_mode_on_replace() {
+    let td = TempDir::new("modes");
+    let root = td.0.join("lab");
+
+    assert_eq!(
+        write(&root, "nested/sub/token", b"first", None, false).unwrap(),
+        WriteOutcome::Created
+    );
+    assert_eq!(
+        fs::metadata(root.join("nested/sub")).unwrap().mode() & 0o777,
+        DEFAULT_DIR_MODE
+    );
+    assert_eq!(
+        fs::metadata(root.join("nested/sub/token")).unwrap().mode() & 0o777,
+        DEFAULT_FILE_MODE
+    );
+
+    chmod(&root, "nested/sub/token", 0o640, false).unwrap();
+    assert_eq!(
+        write(&root, "nested/sub/token", b"second", None, false).unwrap(),
+        WriteOutcome::Replaced
+    );
+    assert_eq!(
+        read(&root, "nested/sub/token", DEFAULT_READ_CAP).unwrap(),
+        Some(b"second".to_vec())
+    );
+    assert_eq!(
+        fs::metadata(root.join("nested/sub/token")).unwrap().mode() & 0o777,
+        0o640
+    );
+
+    let entries: Vec<_> = fs::read_dir(root.join("nested/sub"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries, vec!["token".to_string()]);
+}
+
+#[test]
 fn makedirs_and_check_refuse_symlink_directory() {
     let td = TempDir::new("check-symdir");
     let (root, outside) = (td.0.join("lab"), td.0.join("outside"));
@@ -84,6 +126,33 @@ fn fs_error_source_and_root_mode_masking() {
     let root = td.0.join("fresh");
     makedirs(&root, "child", 0o1750).unwrap();
     assert_eq!(fs::metadata(&root).unwrap().mode() & 0o7777, 0o750);
+}
+
+#[test]
+fn write_strips_special_bits_and_handles_long_filename() {
+    let td = TempDir::new("special-long");
+    let root = td.0.join("lab");
+    write(&root, "target.txt", b"v1", None, false).unwrap();
+    chmod(&root, "target.txt", 0o1644, false).unwrap();
+    assert_eq!(
+        fs::metadata(root.join("target.txt")).unwrap().mode() & 0o7777,
+        0o1644
+    );
+    write(&root, "target.txt", b"v2", None, false).unwrap();
+    assert_eq!(
+        fs::metadata(root.join("target.txt")).unwrap().mode() & 0o7777,
+        0o644
+    );
+
+    let long_name = "a".repeat(230);
+    assert_eq!(
+        write(&root, &long_name, b"ok", None, true).unwrap(),
+        WriteOutcome::Created
+    );
+    assert_eq!(
+        read(&root, &long_name, DEFAULT_READ_CAP).unwrap(),
+        Some(b"ok".to_vec())
+    );
 }
 
 #[test]
