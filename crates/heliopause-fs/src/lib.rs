@@ -67,7 +67,14 @@ impl fmt::Display for FsError {
         }
     }
 }
-impl std::error::Error for FsError {}
+impl std::error::Error for FsError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            Self::Refused { .. } => None,
+        }
+    }
+}
 
 trait IoAt<T> {
     fn at(self, path: &str) -> Result<T, FsError>;
@@ -110,17 +117,22 @@ fn kind_err(shown: &str, kind: io::ErrorKind, msg: &str) -> FsError {
     FsError::io(shown, io::Error::new(kind, msg))
 }
 
-fn resolve_root(root: &Path, create: bool, mode: u32) -> Result<PathBuf, FsError> {
+fn resolve_root(
+    root: &Path,
+    create: bool,
+    mode: u32,
+) -> Result<(PathBuf, sys::OwnedDirFd), FsError> {
     let lbl = root.display().to_string();
-    if create && !root.is_dir() {
+    let created = create && !root.is_dir();
+    if created {
         fs::create_dir_all(root).at(&lbl)?;
-        let base = fs::canonicalize(root).at(&lbl)?;
-        if (mode & 0o077) == 0 {
-            sys::open_root(&base).at(&lbl)?.fchmod(mode).at(&lbl)?;
-        }
-        return Ok(base);
     }
-    fs::canonicalize(root).at(&lbl)
+    let base = fs::canonicalize(root).at(&lbl)?;
+    let fd = sys::open_root(&base).at(&lbl)?;
+    if created {
+        fd.fchmod(mode & 0o777).at(&lbl)?;
+    }
+    Ok((base, fd))
 }
 
 fn shown_path(base: &Path, parts: &[&str]) -> String {
@@ -151,14 +163,13 @@ fn map_file_err(err: io::Error, shown: &str) -> FsError {
 }
 
 fn open_dirs(
-    base: &Path,
+    mut fd: sys::OwnedDirFd,
     parts: &[&str],
     create: bool,
     shown: &str,
     mode: u32,
     mut made: Option<&mut Vec<String>>,
 ) -> Result<sys::OwnedDirFd, FsError> {
-    let mut fd = sys::open_root(base).at(shown)?;
     for (i, part) in parts.iter().enumerate() {
         let mut fresh = false;
         fd = match sys::openat_dir(&fd, part) {
@@ -190,10 +201,10 @@ fn open_parent<'a>(
     parts: &[&'a str],
     create: bool,
 ) -> Result<(sys::OwnedDirFd, &'a str, String), FsError> {
-    let base = resolve_root(root, create, DEFAULT_DIR_MODE)?;
+    let (base, root_fd) = resolve_root(root, create, DEFAULT_DIR_MODE)?;
     let shown = shown_path(&base, parts);
     let dfd = open_dirs(
-        &base,
+        root_fd,
         &parts[..parts.len() - 1],
         create,
         &shown,
@@ -235,16 +246,16 @@ fn open_ro(
 
 pub fn makedirs(root: &Path, rel: &str, mode: u32) -> Result<Vec<String>, FsError> {
     let parts = parts_of(rel)?;
-    let base = resolve_root(root, true, mode)?;
+    let (base, root_fd) = resolve_root(root, true, mode)?;
     let shown = shown_path(&base, &parts);
     let mut made = Vec::new();
-    let _ = open_dirs(&base, &parts, true, &shown, mode, Some(&mut made))?;
+    let _ = open_dirs(root_fd, &parts, true, &shown, mode, Some(&mut made))?;
     Ok(made)
 }
 
 pub fn check(root: &Path, rel: &str, folder: bool) -> Result<bool, FsError> {
     let parts = parts_of(rel)?;
-    let base = match resolve_root(root, false, DEFAULT_DIR_MODE) {
+    let (base, root_fd) = match resolve_root(root, false, DEFAULT_DIR_MODE) {
         Ok(b) => b,
         Err(e) if e.io_kind() == Some(io::ErrorKind::NotFound) => return Ok(false),
         Err(e) => return Err(e),
@@ -255,7 +266,7 @@ pub fn check(root: &Path, rel: &str, folder: bool) -> Result<bool, FsError> {
     } else {
         &parts[..parts.len() - 1]
     };
-    let dfd = match open_dirs(&base, dirs, false, &shown, DEFAULT_DIR_MODE, None) {
+    let dfd = match open_dirs(root_fd, dirs, false, &shown, DEFAULT_DIR_MODE, None) {
         Ok(fd) => fd,
         Err(e) if e.io_kind() == Some(io::ErrorKind::NotFound) => return Ok(false),
         Err(e) => return Err(e),
@@ -289,7 +300,8 @@ pub fn read(root: &Path, rel: &str, cap: u64) -> Result<Option<Vec<u8>>, FsError
             format!("it is larger than {cap} bytes"),
         ));
     }
-    let (mut out, mut buf, mut total) = (Vec::new(), [0u8; 64 * 1024], 0u64);
+    let cap_hint = usize::try_from(meta.len()).unwrap_or(0);
+    let (mut out, mut buf, mut total) = (Vec::with_capacity(cap_hint), [0u8; 64 * 1024], 0u64);
     loop {
         let n = file.read(&mut buf).at(&shown)?;
         if n == 0 {
@@ -306,13 +318,13 @@ pub fn read(root: &Path, rel: &str, cap: u64) -> Result<Option<Vec<u8>>, FsError
     }
 }
 
-fn next_tmp(target: &str) -> String {
+fn next_tmp() -> String {
     let ns = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
+        .map(|d| d.as_nanos() as u64)
         .unwrap_or(0);
     format!(
-        ".{target}.hp-tmp.{}.{ns:x}.{:x}",
+        ".hp-tmp.{}.{ns:x}.{:x}",
         std::process::id(),
         TMP_SEQ.fetch_add(1, Ordering::Relaxed)
     )
@@ -363,14 +375,14 @@ pub fn write(
                     "file already exists",
                 ));
             }
-            (mode.unwrap_or(meta.mode() & 0o7777), true)
+            (mode.unwrap_or(meta.mode() & 0o777), true)
         }
         None => (mode.unwrap_or(DEFAULT_FILE_MODE), false),
     };
     let fl = sys::O_WRONLY | sys::O_CREAT | sys::O_EXCL;
     let (tmp_name, mut file) = (0..16)
         .find_map(|_| {
-            let cand = next_tmp(name);
+            let cand = next_tmp();
             match sys::openat_file(&dfd, &cand, fl, Some(DEFAULT_FILE_MODE)) {
                 Ok(f) => Some(Ok((cand, f))),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => None,
@@ -461,21 +473,18 @@ pub fn rename(root: &Path, src: &str, dst: &str, replace: bool) -> Result<(), Fs
     let (_, smeta) = open_ro(&sfd, sname, &sshown)?
         .ok_or_else(|| kind_err(&sshown, io::ErrorKind::NotFound, "not found"))?;
     check_regular(&smeta, &sshown)?;
-    match open_ro(&dfd, dname, &dshown) {
-        Ok(None) => {}
-        Ok(Some(_)) if !replace => {
-            return Err(kind_err(
-                &dshown,
-                io::ErrorKind::AlreadyExists,
-                "already exists",
-            ))
+    if !replace {
+        sys::linkat_nf(&sfd, sname, &dfd, dname).at(&dshown)?;
+        if let Err(e) = sys::unlinkat_e(&sfd, sname, false) {
+            let _ = sys::unlinkat_e(&dfd, dname, false);
+            return Err(FsError::io(&sshown, e));
         }
-        Ok(Some((_, dm))) if dm.is_dir() => {
-            return Err(FsError::refused(&dshown, "it is a folder"))
-        }
-        Ok(Some(_)) => {}
-        Err(e) if e.is_refused() && replace => {}
-        Err(e) => return Err(e),
+        return Ok(());
+    }
+    match open_ro(&dfd, dname, &dshown)? {
+        None => {}
+        Some((_, dm)) if dm.is_dir() => return Err(FsError::refused(&dshown, "it is a folder")),
+        Some((_, dm)) => check_regular(&dm, &dshown)?,
     }
     sys::renameat_e(&sfd, sname, &dfd, dname).at(&dshown)
 }
@@ -483,9 +492,9 @@ pub fn rename(root: &Path, src: &str, dst: &str, replace: bool) -> Result<(), Fs
 pub fn chmod(root: &Path, rel: &str, mode: u32, folder: bool) -> Result<(), FsError> {
     let parts = parts_of(rel)?;
     if folder {
-        let base = resolve_root(root, false, DEFAULT_DIR_MODE)?;
+        let (base, root_fd) = resolve_root(root, false, DEFAULT_DIR_MODE)?;
         let shown = shown_path(&base, &parts);
-        open_dirs(&base, &parts, false, &shown, DEFAULT_DIR_MODE, None)?
+        open_dirs(root_fd, &parts, false, &shown, DEFAULT_DIR_MODE, None)?
             .fchmod(mode)
             .at(&shown)
     } else {
