@@ -464,20 +464,59 @@ pub fn rmdir(root: &Path, rel: &str) -> Result<(), FsError> {
     sys::unlinkat_e(&dfd, name, true).at(&shown)
 }
 
+fn rollback_dst(dfd: &sys::OwnedDirFd, dname: &str, dshown: &str, err: FsError) -> FsError {
+    let Some(re) = sys::unlinkat_e(dfd, dname, false).err() else {
+        return err;
+    };
+    let note = format!("rollback unlink of {dshown} failed: {re}");
+    match err {
+        FsError::Refused { path, why } => FsError::refused(path, format!("{why}; {note}")),
+        FsError::Io { path, source } => FsError::io(
+            path,
+            io::Error::new(source.kind(), format!("{source}; {note}")),
+        ),
+    }
+}
+
+fn finish_noreplace_link(
+    src: (&sys::OwnedDirFd, &str, &str, &Metadata),
+    dst: (&sys::OwnedDirFd, &str, &str),
+) -> Result<(), FsError> {
+    let (sfd, sname, sshown, smeta) = src;
+    let (dfd, dname, dshown) = dst;
+    // POSIX has no portable fd-based non-replace rename, so linkat_nf resolves `sname` by name.
+    // Re-open `dname` with O_NOFOLLOW (caller holds `_sfile` open to pin its inode) and confirm
+    // it is a regular file with the same `(dev, ino)` and `nlink <= 2` before unlinking `sname`.
+    // Remaining window: a local writer racing in these dirs between linkat_nf, this check,
+    // rollback unlink, and unlinking `sname` can still swap names by path.
+    let changed = || FsError::refused(sshown, "source changed during rename");
+    let (_dfile, dm) = match open_ro(dfd, dname, dshown) {
+        Ok(Some(pair)) => pair,
+        Ok(None) => return Err(changed()),
+        Err(FsError::Refused { .. }) => return Err(rollback_dst(dfd, dname, dshown, changed())),
+        Err(e) => return Err(rollback_dst(dfd, dname, dshown, e)),
+    };
+    let same = !dm.file_type().is_symlink()
+        && dm.file_type().is_file()
+        && (dm.dev(), dm.ino()) == (smeta.dev(), smeta.ino())
+        && dm.nlink() <= 2;
+    if !same {
+        return Err(rollback_dst(dfd, dname, dshown, changed()));
+    }
+    sys::unlinkat_e(sfd, sname, false)
+        .map_err(|e| rollback_dst(dfd, dname, dshown, FsError::io(sshown, e)))
+}
+
 pub fn rename(root: &Path, src: &str, dst: &str, replace: bool) -> Result<(), FsError> {
     let (sparts, dparts) = (parts_of(src)?, parts_of(dst)?);
     let (sfd, sname, sshown) = open_parent(root, &sparts, false)?;
     let (dfd, dname, dshown) = open_parent(root, &dparts, false)?;
-    let (_, smeta) = open_ro(&sfd, sname, &sshown)?
+    let (_sfile, smeta) = open_ro(&sfd, sname, &sshown)?
         .ok_or_else(|| kind_err(&sshown, io::ErrorKind::NotFound, "not found"))?;
     check_regular(&smeta, &sshown)?;
     if !replace {
         sys::linkat_nf(&sfd, sname, &dfd, dname).at(&dshown)?;
-        if let Err(e) = sys::unlinkat_e(&sfd, sname, false) {
-            let _ = sys::unlinkat_e(&dfd, dname, false);
-            return Err(FsError::io(&sshown, e));
-        }
-        return Ok(());
+        return finish_noreplace_link((&sfd, sname, &sshown, &smeta), (&dfd, dname, &dshown));
     }
     match open_ro(&dfd, dname, &dshown)? {
         None => {}
@@ -501,5 +540,59 @@ pub fn chmod(root: &Path, rel: &str, mode: u32, folder: bool) -> Result<(), FsEr
             .ok_or_else(|| kind_err(&shown, io::ErrorKind::NotFound, "not found"))?;
         check_regular(&meta, &shown)?;
         sys::fchmod_file(&file, mode).at(&shown)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn noreplace_recheck_and_rollback_paths() {
+        let p = std::env::temp_dir().join(format!(
+            "hp-ren-{}-{}",
+            std::process::id(),
+            TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        struct Guard(PathBuf);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _g = Guard(p.clone());
+        let dfd = sys::open_root(&p).unwrap();
+        let (sp, dp, tp) = (p.join("src"), p.join("dst"), p.join("target"));
+        fs::write(&sp, b"orig").unwrap();
+        fs::write(&tp, b"keep").unwrap();
+        let smeta = fs::symlink_metadata(&sp).unwrap();
+        let (ss, ds) = (sp.display().to_string(), dp.display().to_string());
+        let call = || finish_noreplace_link((&dfd, "src", &ss, &smeta), (&dfd, "dst", &ds));
+        for case in ["mismatch", "symlink", "missing", "extra"] {
+            let _ = (fs::remove_file(&dp), fs::remove_file(p.join("extra")));
+            match case {
+                "mismatch" => fs::write(&dp, b"other").unwrap(),
+                "symlink" => symlink(&tp, &dp).unwrap(),
+                "extra" => {
+                    fs::hard_link(&sp, &dp).unwrap();
+                    fs::hard_link(&sp, p.join("extra")).unwrap();
+                }
+                _ => {}
+            }
+            assert!(call().unwrap_err().is_refused(), "{case}");
+            assert_eq!(fs::read(&sp).unwrap(), b"orig", "{case} altered src");
+            assert!(fs::symlink_metadata(&dp).is_err(), "{case} kept dst");
+        }
+        assert_eq!(fs::read(&tp).unwrap(), b"keep");
+        fs::create_dir(&dp).unwrap();
+        let k = io::ErrorKind::PermissionDenied;
+        let err = call().unwrap_err();
+        let io_err = rollback_dst(&dfd, "dst", &ds, FsError::io(&ss, k.into()));
+        assert!(err.is_refused() && err.to_string().contains("rollback unlink of"));
+        assert_eq!(io_err.io_kind(), Some(k));
+        assert!(io_err.to_string().contains("rollback unlink of"));
     }
 }

@@ -279,12 +279,23 @@ fn rename_atomic_non_clobber_and_refuses_link_dest_on_replace() {
         .is_refused());
     assert_eq!(fs::read(&outside).unwrap(), b"keep");
 
+    let src_meta = fs::symlink_metadata(root.join("src.txt")).unwrap();
     rename(&root, "src.txt", "dst/moved.txt", false).unwrap();
+    let dst_meta = fs::symlink_metadata(root.join("dst/moved.txt")).unwrap();
+    assert_eq!(
+        (dst_meta.dev(), dst_meta.ino(), dst_meta.nlink()),
+        (src_meta.dev(), src_meta.ino(), 1)
+    );
     assert_eq!(read(&root, "src.txt", 64).unwrap(), None);
     assert_eq!(
         read(&root, "dst/moved.txt", 64).unwrap(),
         Some(b"new".to_vec())
     );
+    assert!(rename(&root, "sym.txt", "dst/from_sym.txt", false)
+        .unwrap_err()
+        .is_refused());
+    assert!(!root.join("dst/from_sym.txt").exists());
+    assert_eq!(fs::read(&outside).unwrap(), b"keep");
     rename(&root, "dst/moved.txt", "existing.txt", true).unwrap();
     assert_eq!(
         read(&root, "existing.txt", 64).unwrap(),
