@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use heliopause_fs::{
-    check, chmod, makedirs, parts_of, read, write, FsError, WriteOutcome, DEFAULT_DIR_MODE,
-    DEFAULT_FILE_MODE, DEFAULT_READ_CAP,
+    append, check, chmod, makedirs, parts_of, read, rename, rmdir, unlink, write, FsError,
+    WriteOutcome, DEFAULT_DIR_MODE, DEFAULT_FILE_MODE, DEFAULT_READ_CAP,
 };
 use std::env;
 use std::error::Error;
@@ -94,6 +94,100 @@ fn write_creates_owner_only_dirs_and_files_and_preserves_mode_on_replace() {
 }
 
 #[test]
+fn refuses_symlink_directory_at_any_depth() {
+    let td = TempDir::new("symdir");
+    let (root, outside) = (td.0.join("lab"), td.0.join("outside"));
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    symlink(&outside, root.join("escape")).unwrap();
+
+    assert!(write(&root, "escape/pwn.txt", b"no", None, false)
+        .unwrap_err()
+        .is_refused());
+    assert!(!outside.join("pwn.txt").exists());
+    assert!(read(&root, "escape/pwn.txt", DEFAULT_READ_CAP)
+        .unwrap_err()
+        .is_refused());
+    assert!(check(&root, "escape", true).unwrap_err().is_refused());
+    assert!(rmdir(&root, "escape").unwrap_err().is_refused());
+    assert!(outside.exists());
+}
+
+#[test]
+fn refuses_final_symlink_and_hard_link_on_read_write_append_chmod_unlink() {
+    let td = TempDir::new("links");
+    let (root, outside) = (td.0.join("lab"), td.0.join("outside.txt"));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(&outside, b"secret").unwrap();
+
+    symlink(&outside, root.join("sym.txt")).unwrap();
+    fs::hard_link(&outside, root.join("hard.txt")).unwrap();
+
+    for name in ["sym.txt", "hard.txt"] {
+        assert!(read(&root, name, DEFAULT_READ_CAP)
+            .unwrap_err()
+            .is_refused());
+        assert!(write(&root, name, b"x", None, false)
+            .unwrap_err()
+            .is_refused());
+        assert!(append(&root, name, b"y", DEFAULT_FILE_MODE)
+            .unwrap_err()
+            .is_refused());
+        assert!(chmod(&root, name, 0o600, false).unwrap_err().is_refused());
+        assert!(unlink(&root, name).unwrap_err().is_refused());
+    }
+    assert_eq!(fs::read(&outside).unwrap(), b"secret");
+}
+
+#[test]
+fn new_only_read_cap_append_rename_makedirs_and_cleanup() {
+    let td = TempDir::new("ops");
+    let root = td.0.join("lab");
+
+    assert_eq!(
+        makedirs(&root, "a/b", DEFAULT_DIR_MODE).unwrap(),
+        vec!["a", "a/b"]
+    );
+    assert!(check(&root, "a/b", true).unwrap());
+    assert!(!check(&root, "a/b/file.txt", false).unwrap());
+
+    write(&root, "a/b/file.txt", b"hello", None, true).unwrap();
+    assert_eq!(
+        write(&root, "a/b/file.txt", b"nope", None, true)
+            .unwrap_err()
+            .io_kind(),
+        Some(io::ErrorKind::AlreadyExists)
+    );
+    assert!(read(&root, "a/b/file.txt", 3).unwrap_err().is_refused());
+    assert_eq!(read(&root, "a/b/missing.txt", 64).unwrap(), None);
+
+    append(&root, "a/b/log.txt", b"line1\n", DEFAULT_FILE_MODE).unwrap();
+    append(&root, "a/b/log.txt", b"line2\n", DEFAULT_FILE_MODE).unwrap();
+    assert_eq!(
+        read(&root, "a/b/log.txt", 1024).unwrap(),
+        Some(b"line1\nline2\n".to_vec())
+    );
+
+    rename(&root, "a/b/file.txt", "a/b/moved.txt", false).unwrap();
+    assert_eq!(read(&root, "a/b/file.txt", 64).unwrap(), None);
+    assert_eq!(
+        read(&root, "a/b/moved.txt", 64).unwrap(),
+        Some(b"hello".to_vec())
+    );
+    assert_eq!(
+        rename(&root, "a/b/log.txt", "a/b/moved.txt", false)
+            .unwrap_err()
+            .io_kind(),
+        Some(io::ErrorKind::AlreadyExists)
+    );
+
+    unlink(&root, "a/b/moved.txt").unwrap();
+    unlink(&root, "a/b/log.txt").unwrap();
+    rmdir(&root, "a/b").unwrap();
+    assert!(!check(&root, "a/b", true).unwrap());
+}
+
+#[test]
 fn makedirs_and_check_refuse_symlink_directory() {
     let td = TempDir::new("check-symdir");
     let (root, outside) = (td.0.join("lab"), td.0.join("outside"));
@@ -152,6 +246,49 @@ fn write_strips_special_bits_and_handles_long_filename() {
     assert_eq!(
         read(&root, &long_name, DEFAULT_READ_CAP).unwrap(),
         Some(b"ok".to_vec())
+    );
+}
+
+#[test]
+fn rename_atomic_non_clobber_and_refuses_link_dest_on_replace() {
+    let td = TempDir::new("rename-sec");
+    let (root, outside) = (td.0.join("lab"), td.0.join("outside.txt"));
+    makedirs(&root, "dst", DEFAULT_DIR_MODE).unwrap();
+    fs::write(&outside, b"keep").unwrap();
+    write(&root, "src.txt", b"new", None, true).unwrap();
+    write(&root, "existing.txt", b"old", None, true).unwrap();
+    symlink(&outside, root.join("sym.txt")).unwrap();
+    fs::hard_link(&outside, root.join("hard.txt")).unwrap();
+
+    assert_eq!(
+        rename(&root, "src.txt", "existing.txt", false)
+            .unwrap_err()
+            .io_kind(),
+        Some(io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(
+        read(&root, "existing.txt", 64).unwrap(),
+        Some(b"old".to_vec())
+    );
+    assert_eq!(read(&root, "src.txt", 64).unwrap(), Some(b"new".to_vec()));
+    assert!(rename(&root, "src.txt", "sym.txt", true)
+        .unwrap_err()
+        .is_refused());
+    assert!(rename(&root, "src.txt", "hard.txt", true)
+        .unwrap_err()
+        .is_refused());
+    assert_eq!(fs::read(&outside).unwrap(), b"keep");
+
+    rename(&root, "src.txt", "dst/moved.txt", false).unwrap();
+    assert_eq!(read(&root, "src.txt", 64).unwrap(), None);
+    assert_eq!(
+        read(&root, "dst/moved.txt", 64).unwrap(),
+        Some(b"new".to_vec())
+    );
+    rename(&root, "dst/moved.txt", "existing.txt", true).unwrap();
+    assert_eq!(
+        read(&root, "existing.txt", 64).unwrap(),
+        Some(b"new".to_vec())
     );
 }
 
