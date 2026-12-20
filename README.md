@@ -28,7 +28,7 @@ On a managed computer? Check its rules before you install, and read INSTALL.md f
 Paste this into Claude Code, Codex, or any coding agent:
 
 ```text
-Install Heliopause from https://github.com/coco-research/heliopause by following INSTALL.md.
+Install Heliopause v1.0.0 from https://github.com/coco-research/heliopause by following its INSTALL.md at the v1.0.0 tag.
 ```
 
 [INSTALL.md](INSTALL.md) tells your agent to show you each step and wait for your yes before it changes anything outside `~/atlas-lab`.
@@ -58,7 +58,7 @@ Heliopause by Coco Research gives your AI tools a Lead and roles, like a small c
 You need `git` and `python3` 3.9 or newer. On a fresh Mac without Xcode Command Line Tools, macOS ships stub shims that fail; run `xcode-select --install`, wait for it to finish, then run the command again. The optional plugin step also needs the Claude Code `claude` command on your PATH.
 
 ```bash
-git clone --depth 1 https://github.com/coco-research/heliopause ~/Heliopause
+git clone --branch v1.0.0 --depth 1 https://github.com/coco-research/heliopause ~/Heliopause
 cd ~/Heliopause
 python3 -B -m atlas adopt --scan
 python3 -B -m atlas adopt --apply --lead-name Ada

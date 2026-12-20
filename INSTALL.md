@@ -46,7 +46,7 @@ Status: release zips for this version are not published on GitHub Releases yet. 
 ### Option 2: Clone (personal machines)
 
 ```bash
-git clone --depth 1 https://github.com/coco-research/heliopause ~/Heliopause
+git clone --branch v1.0.0 --depth 1 https://github.com/coco-research/heliopause ~/Heliopause
 ```
 
 The repository is public. There is no sign-in and no token.
