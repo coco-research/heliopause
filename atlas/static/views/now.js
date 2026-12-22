@@ -171,7 +171,7 @@
   function messagesConnected(data) {
     if (!data) return false;
     if (typeof data.messages_connected === "boolean") return data.messages_connected;
-    var counts = data.counts || {};
+    const counts = data.counts || {};
     return (counts.messages_today || 0) > 0 || (counts.tools_connected || 0) > 0 || (data.moving || []).length > 0;
   }
 
@@ -180,10 +180,10 @@
     var msgs = counts.messages_today || 0;
     var repos = counts.repos || 0;
     var done = counts.jobs_done_today || 0;
-    var head = messagesConnected(data) ? nWord(msgs, "message", "messages") + " today · " : "Messages not connected · ";
+    const head = messagesConnected(data) ? nWord(msgs, "message", "messages") + " today · " : "Messages not connected · ";
     var tail = done > 0 ? " · queue " + done + " done" : "";
     if (blank) return head + nWord(counts.tools_connected || 0, "tool", "tools") + " connected · " + nWord(repos, "repo", "repos") + tail;
-    var mid = (counts.tools_connected === 0 && jobsMoving(moving) === 0)
+    const mid = (counts.tools_connected === 0 && jobsMoving(moving) === 0)
       ? nWord(0, "tool", "tools") + " connected"
       : nWord(jobsMoving(moving), "job", "jobs") + " moving";
     return head + mid + " · " + nWord(repos, "repo", "repos") + tail;
@@ -329,7 +329,7 @@
       }
 
       function seatsChosen(rolesState) {
-        var roles = rolesState && rolesState.roles;
+        const roles = rolesState && rolesState.roles;
         if (!roles) return false;
         return !!(roles.hq || roles.lab || (roles.factory && roles.factory.length));
       }
@@ -1019,7 +1019,7 @@
         id.appendChild(b);
         id.appendChild(tool);
         var waiting = m.waiting || 0;
-        var state = m.state || "no_checkin";
+        let state = m.state || "no_checkin";
         if (!isYou && !m.since && (state === "working" || state === "idle" || state === "maybe_waiting")) state = "no_checkin";
         var n = waiting;
         if (state === "needs_you" && !n) n = 1;

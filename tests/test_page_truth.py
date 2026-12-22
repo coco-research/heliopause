@@ -110,9 +110,15 @@ def test_readonly_message_feed_count_subjects_and_stale_or_symlink_safety(tmp_pa
     gen_ok = now(lab, now=CLOCK)
     assert gen_ok["messages_connected"] is True and gen_ok["counts"]["messages_today"] == 3
 
+    feed["date"] = "2026-10-22"
+    feed["generated"] = "2026-10-22T16:00:00Z"
     target = tmp_path / "outside.json"; target.write_text(json.dumps(feed), encoding="utf-8")
     sym = tmp_path / "sym"; sym.mkdir()
-    (sym / "messages-readonly.json").symlink_to(target)
+    reg_file = sym / "messages-readonly.json"
+    reg_file.write_text(json.dumps(feed), encoding="utf-8")
+    reg = now(sym, now=CLOCK)
+    assert reg["messages_connected"] is True and reg["counts"]["messages_today"] == 12
+    reg_file.unlink(); reg_file.symlink_to(target)
     sb = now(sym, now=CLOCK)
     assert sb["messages_connected"] is False and sb["counts"]["messages_today"] == 0 and sb["moving"] == []
 
