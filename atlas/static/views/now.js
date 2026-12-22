@@ -101,6 +101,7 @@
   }
 
   function person(seats, ref) {
+    if (ref && typeof ref.label === "string" && ref.label) return ref.label;
     var role = ref && ref.role;
     var tool = ref && ref.tool;
     var list = (seats && role && seats[role]) || [];
@@ -137,6 +138,7 @@
   }
 
   function memberMark(state, n, isYou) {
+    if (state === "no_checkin") return mark("○", "No check-in yet", "idle");
     if (state === "working") return mark("●", "Working", "work");
     if (state === "maybe_waiting") return mark("◇", "Maybe waiting", "wait");
     if (state === "needs_you") return mark("◇", n + " waiting", "wait");
@@ -166,15 +168,25 @@
     return n;
   }
 
+  function messagesConnected(data) {
+    if (!data) return false;
+    if (typeof data.messages_connected === "boolean") return data.messages_connected;
+    const counts = data.counts || {};
+    return (counts.messages_today || 0) > 0 || (counts.tools_connected || 0) > 0 || (data.moving || []).length > 0;
+  }
+
   function subLine(data, moving, blank) {
     var counts = data.counts || {};
     var msgs = counts.messages_today || 0;
     var repos = counts.repos || 0;
     var done = counts.jobs_done_today || 0;
-    var head = nWord(msgs, "message", "messages") + " today · ";
+    const head = messagesConnected(data) ? nWord(msgs, "message", "messages") + " today · " : "Messages not connected · ";
     var tail = done > 0 ? " · queue " + done + " done" : "";
     if (blank) return head + nWord(counts.tools_connected || 0, "tool", "tools") + " connected · " + nWord(repos, "repo", "repos") + tail;
-    return head + nWord(jobsMoving(moving), "job", "jobs") + " moving · " + nWord(repos, "repo", "repos") + tail;
+    const mid = (counts.tools_connected === 0 && jobsMoving(moving) === 0)
+      ? nWord(0, "tool", "tools") + " connected"
+      : nWord(jobsMoving(moving), "job", "jobs") + " moving";
+    return head + mid + " · " + nWord(repos, "repo", "repos") + tail;
   }
 
   function factoryWaiting(data) {
@@ -316,8 +328,15 @@
         return (noLab ? "no-lab" : (downAt || "")) + "\n" + canon(data);
       }
 
+      function seatsChosen(rolesState) {
+        const roles = rolesState && rolesState.roles;
+        if (!roles) return false;
+        return !!(roles.hq || roles.lab || (roles.factory && roles.factory.length));
+      }
+
       function isLegacyHidden() {
         if (legacyDismissed) return true;
+        if (seatsChosen(HP.rolesState)) return true;
         try { return typeof localStorage !== "undefined" && localStorage.getItem("heliopause.legacy-banner") === "hidden"; }
         catch (e) { return false; }
       }
@@ -1000,7 +1019,8 @@
         id.appendChild(b);
         id.appendChild(tool);
         var waiting = m.waiting || 0;
-        var state = m.state || "idle";
+        let state = m.state || "no_checkin";
+        if (!isYou && !m.since && (state === "working" || state === "idle" || state === "maybe_waiting")) state = "no_checkin";
         var n = waiting;
         if (state === "needs_you" && !n) n = 1;
         top.appendChild(id);
@@ -1009,8 +1029,8 @@
         var taskText = "";
         if (isYou && (state === "needs_you" || waiting > 0)) taskText = "Final yes on every ask. Approve or decline in Waiting on you.";
         else if (isYou) taskText = "Asks from Lab appear here when they arrive.";
-        else if (blank && first && state === "idle" && role === "lab") taskText = "No job yet. Ask Planner for a plan in its chat.";
-        else if (blank && first && state === "idle" && role === "factory") taskText = "Waiting for its first job.";
+        else if (blank && first && (state === "idle" || state === "no_checkin") && role === "lab") taskText = "No job yet. Ask Planner for a plan in its chat.";
+        else if (blank && first && (state === "idle" || state === "no_checkin") && role === "factory") taskText = "Waiting for its first job.";
         if (taskText) {
           var task = el("div", "task");
           task.textContent = taskText;
@@ -1110,7 +1130,11 @@
         }
         if (!moving.length) {
           var p = el("p", "empty");
-          p.appendChild(document.createTextNode("No messages yet today. When Planner sends Builder a job, it shows here. "));
+          p.appendChild(document.createTextNode(
+            messagesConnected(data)
+              ? "No messages yet today. When Planner sends Builder a job, it shows here. "
+              : "Messages are not connected yet. Connect a tool or read-only message log to see activity here. "
+          ));
           var btn = el("button", "btn btn-sm");
           btn.type = "button";
           btn.setAttribute("data-action", "open-test-composer");
