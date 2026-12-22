@@ -266,14 +266,18 @@
     }
   }
 
-  function setLive(downAt) {
-    var text = downAt ? "Offline since " + downAt : "Live";
+  function isNoLabError(err) {
+    return !!(err && err.status === 404 && err.reason === "no lab");
+  }
+
+  function setLive(downAt, missingLab) {
+    var text = missingLab ? "No lab connected" : (downAt ? "Offline since " + downAt : "Live");
     var ids = ["hp-live", "hp-live-narrow"];
     for (var i = 0; i < ids.length; i++) {
       var node = document.getElementById(ids[i]);
       if (!node) continue;
       node.textContent = text;
-      if (node.classList) node.classList.toggle("off", !!downAt);
+      if (node.classList) node.classList.toggle("off", !!(downAt || missingLab));
     }
   }
 
@@ -286,6 +290,7 @@
     title: "Now",
     render: function (root, ctx) {
       var stoppedAt = null;
+      var noLab = false;
       var last = null;
       var appDir = "";
       var drawn = "";
@@ -320,7 +325,7 @@
       }
 
       function viewKey(data, downAt) {
-        return (downAt || "") + "\n" + canon(data);
+        return (noLab ? "no-lab" : (downAt || "")) + "\n" + canon(data);
       }
 
       function seatsChosen(rolesState) {
@@ -471,11 +476,12 @@
         else if (rolesState.migration && rolesState.migration.legacy && !isLegacyHidden()) root.appendChild(legacyBanner(rolesState.migration));
         var head = pageHead(data, downAt);
         root.appendChild(head);
-        if (downAt) root.appendChild(banner(downAt));
-        var body = el("div", downAt ? "stale" : "");
+        if (noLab) root.appendChild(noLabBanner());
+        else if (downAt) root.appendChild(banner(downAt));
+        var body = el("div", (downAt || noLab) ? "stale" : "");
         if (data) fill(body, data);
         root.appendChild(body);
-        setLive(downAt);
+        setLive(downAt, noLab);
         if (!data) return;
         var n = (data.needs_you || []).length;
         document.title = n ? "(" + n + ") Heliopause" : "Heliopause";
@@ -529,30 +535,32 @@
             return;
           }
           if (next.app_dir) appDir = String(next.app_dir);
-          // A good fetch always ends a stop, even when nothing else changed.
-          var wasDown = stoppedAt;
+          // A good fetch always ends a stop or no-lab state, even when nothing else changed.
+          var wasDown = stoppedAt || noLab;
           stoppedAt = null;
+          noLab = false;
           // Same body (ignore generated): keep the sheet, focus and hover.
           if (viewKey(next, null) === drawn) {
-            if (wasDown) setLive(null);
+            if (wasDown) setLive(null, false);
             return;
           }
           last = next;
           var composerIdle = composerOpen && composerState && !composerState.sending && !composerState.delivered && !composerState.error;
           if (sheet || composerIdle) {
             dirty = true;
-            setLive(null);
+            setLive(null, false);
             return;
           }
           draw(last, null);
-        }, function () {
+        }, function (err) {
           if (dead) return;
-          if (!stoppedAt) stoppedAt = localHM();
+          noLab = isNoLabError(err);
+          stoppedAt = noLab ? null : (stoppedAt || localHM());
           if (viewKey(last, stoppedAt) === drawn) return;
           var composerIdle = composerOpen && composerState && !composerState.sending && !composerState.delivered && !composerState.error;
           if (sheet || composerIdle) {
             dirty = true;
-            setLive(stoppedAt);
+            setLive(stoppedAt, noLab);
             return;
           }
           draw(last, stoppedAt);
@@ -583,9 +591,9 @@
           left.appendChild(sub);
         }
         ph.appendChild(left);
-        var live = el("span", "live" + (downAt ? " off" : ""));
+        var live = el("span", "live" + ((downAt || noLab) ? " off" : ""));
         live.id = "hp-live";
-        live.textContent = downAt ? "Offline since " + downAt : "Live";
+        live.textContent = noLab ? "No lab connected" : (downAt ? "Offline since " + downAt : "Live");
         ph.appendChild(live);
         return ph;
       }
@@ -594,6 +602,54 @@
         var s = String(arg);
         if (/^[A-Za-z0-9._\/~+-]+$/.test(s)) return s;
         return "'" + s.replace(/'/g, "'\\''") + "'";
+      }
+
+      function actionRow(chip, copyText) {
+        var copy = el("button", "btn btn-sm");
+        copy.type = "button";
+        copy.textContent = "Copy command";
+        copy.addEventListener("click", function () {
+          var clip = navigator.clipboard;
+          function selectChip() {
+            var r = document.createRange();
+            r.selectNodeContents(chip);
+            var s = window.getSelection();
+            s.removeAllRanges();
+            s.addRange(r);
+          }
+          if (!clip || !clip.writeText) return selectChip();
+          clip.writeText(copyText).then(function () { copy.textContent = "Copied"; }, selectChip);
+        });
+        var retry = el("button", "btn btn-sm");
+        retry.type = "button";
+        retry.textContent = "Retry";
+        retry.addEventListener("click", function () { pull(); });
+        var row = el("div", "cmd-row");
+        row.appendChild(chip);
+        row.appendChild(copy);
+        row.appendChild(retry);
+        return row;
+      }
+
+      function noLabBanner() {
+        var port = (typeof location !== "undefined" && location && location.port) ? String(location.port) : "";
+        var cmd = "python3 -B -m atlas up --lab /path/to/lab" + (port ? " --port " + port : "");
+        var host = "127.0.0.1:" + (port || "4300");
+        var box = el("div", "down no-lab");
+        box.setAttribute("role", "alert");
+        var lead = el("p");
+        lead.textContent = "Heliopause is running, but no lab folder is attached. Restart it with a lab folder:";
+        var chip = el("code", "cmd");
+        var run = el("span");
+        run.textContent = cmd;
+        chip.appendChild(run);
+        var note = el("p", "repo");
+        note.textContent = "Connected to " + host + ". Replace /path/to/lab with your lab folder.";
+        box.appendChild(mark("◇", "No lab folder connected", "wait"));
+        box.appendChild(lead);
+        box.appendChild(actionRow(chip, cmd));
+        box.appendChild(note);
+        return box;
       }
 
       function banner(time) {
@@ -621,36 +677,13 @@
         var run = el("span");
         run.textContent = cmd;
         chip.appendChild(run);
-        var copy = el("button", "btn btn-sm");
-        copy.type = "button";
-        copy.textContent = "Copy command";
-        copy.addEventListener("click", function () {
-          var clip = navigator.clipboard;
-          function selectChip() {
-            var r = document.createRange();
-            r.selectNodeContents(chip);
-            var s = window.getSelection();
-            s.removeAllRanges();
-            s.addRange(r);
-          }
-          if (!clip || !clip.writeText) return selectChip();
-          clip.writeText(up).then(function () { copy.textContent = "Copied"; }, selectChip);
-        });
-        var retry = el("button", "btn btn-sm");
-        retry.type = "button";
-        retry.textContent = "Retry";
-        retry.addEventListener("click", function () { pull(); });
-        var row = el("div", "cmd-row");
-        row.appendChild(chip);
-        row.appendChild(copy);
-        row.appendChild(retry);
         var reach = el("p", "repo");
         reach.textContent = "Could not reach Heliopause on " + host + ".";
         var note = el("p");
         note.textContent = "Reports sent while it was stopped may not arrive.";
         down.appendChild(mark("▲", "Heliopause stopped at " + time + ".", "fail"));
         down.appendChild(lead);
-        down.appendChild(row);
+        down.appendChild(actionRow(chip, up));
         down.appendChild(reach);
         down.appendChild(note);
         return down;
@@ -1076,6 +1109,8 @@
               lastSentId = res && res.id ? res.id : "";
               return ctx.api("/api/now").then(function (fresh) {
                 last = fresh || last;
+                stoppedAt = null;
+                noLab = false;
                 var total = fresh && fresh.counts ? fresh.counts.messages_today : undefined;
                 if (composerState && !composerState.cancelled) {
                   composerState.delivered = { res: res, target: target, totalMsgs: total };
