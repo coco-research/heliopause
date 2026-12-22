@@ -14,7 +14,7 @@ from atlas import __version__
 
 REPO = Path(__file__).resolve().parent.parent
 INSTALLER = REPO / "install.sh"
-TAG = "v1.0.0"
+TAG = "v1.0.1"
 
 
 def _clean_env(home: Path, tmp_dir: Path, path_env: str | None = None) -> dict[str, str]:
@@ -228,7 +228,7 @@ def test_install_refuses_symlinked_dest_and_writes_nothing(tmp_path: Path) -> No
     env = _clean_env(home, tmp_dir)
     origin = _local_origin(tmp_path, env)
     dest = share_dir / TAG
-    # Point DEST at a real v1.0.0 repo so a broken check that follows symlinks would succeed.
+    # Point DEST at a real v1.0.1 repo so a broken check that follows symlinks would succeed.
     dest.symlink_to(origin)
 
     res = subprocess.run(
@@ -265,7 +265,7 @@ def test_install_refuses_dest_at_other_tag(tmp_path: Path) -> None:
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30,
     )
     assert res.returncode == 1
-    assert "is not v1.0.0" in res.stderr
+    assert f"is not {TAG}" in res.stderr
     assert sentinel.read_bytes() == sentinel_bytes
     assert not (home / ".local" / "bin").exists()
 
