@@ -271,10 +271,10 @@
   }
 
   function setLive(downAt, missingLab) {
-    var text = missingLab ? "No lab connected" : (downAt ? "Offline since " + downAt : "Live");
-    var ids = ["hp-live", "hp-live-narrow"];
-    for (var i = 0; i < ids.length; i++) {
-      var node = document.getElementById(ids[i]);
+    const text = missingLab ? "Nothing connected yet" : (downAt ? "Offline since " + downAt : "Live");
+    const ids = ["hp-live", "hp-live-narrow"];
+    for (let i = 0; i < ids.length; i++) {
+      const node = document.getElementById(ids[i]);
       if (!node) continue;
       node.textContent = text;
       if (node.classList) node.classList.toggle("off", !!(downAt || missingLab));
@@ -591,9 +591,9 @@
           left.appendChild(sub);
         }
         ph.appendChild(left);
-        var live = el("span", "live" + ((downAt || noLab) ? " off" : ""));
+        const live = el("span", "live" + ((downAt || noLab) ? " off" : ""));
         live.id = "hp-live";
-        live.textContent = noLab ? "No lab connected" : (downAt ? "Offline since " + downAt : "Live");
+        live.textContent = noLab ? "Nothing connected yet" : (downAt ? "Offline since " + downAt : "Live");
         ph.appendChild(live);
         return ph;
       }
@@ -632,23 +632,53 @@
       }
 
       function noLabBanner() {
-        var port = (typeof location !== "undefined" && location && location.port) ? String(location.port) : "";
-        var cmd = "python3 -B -m atlas up --lab /path/to/lab" + (port ? " --port " + port : "");
-        var host = "127.0.0.1:" + (port || "4300");
-        var box = el("div", "down no-lab");
+        const port = (typeof location !== "undefined" && location && location.port) ? String(location.port) : "";
+        const cmd = "python3 -B -m atlas up --lab /path/to/lab" + (port ? " --port " + port : "");
+        const host = "127.0.0.1:" + (port || "4300");
+        const box = el("section", "down no-lab");
         box.setAttribute("role", "alert");
-        var lead = el("p");
-        lead.textContent = "Heliopause is running, but no lab folder is attached. Restart it with a lab folder:";
-        var chip = el("code", "cmd");
-        var run = el("span");
+        box.setAttribute("aria-labelledby", "hp-no-lab-title");
+
+        const title = el("h1", "no-lab-title");
+        title.id = "hp-no-lab-title";
+        title.textContent = "Nothing connected yet";
+
+        const text = el("p", "no-lab-text");
+        text.textContent = "Connect one of your AI tools and its work shows up here.";
+
+        const acts = el("div", "no-lab-acts");
+        const connectBtn = el("button", "btn btn-accent");
+        connectBtn.type = "button";
+        connectBtn.setAttribute("data-action", "connect-tool");
+        connectBtn.setAttribute("aria-expanded", "false");
+        connectBtn.setAttribute("aria-controls", "hp-no-lab-steps");
+        connectBtn.textContent = "Connect a tool";
+        acts.appendChild(connectBtn);
+
+        const steps = el("div", "no-lab-steps");
+        steps.id = "hp-no-lab-steps";
+        steps.hidden = true;
+        const hint = el("p", "no-lab-hint");
+        hint.textContent = "Start Heliopause with a lab folder:";
+        const chip = el("code", "cmd");
+        const run = el("span");
         run.textContent = cmd;
         chip.appendChild(run);
-        var note = el("p", "repo");
+        const note = el("p", "repo");
         note.textContent = "Connected to " + host + ". Replace /path/to/lab with your lab folder.";
-        box.appendChild(mark("◇", "No lab folder connected", "wait"));
-        box.appendChild(lead);
-        box.appendChild(actionRow(chip, cmd));
-        box.appendChild(note);
+        steps.appendChild(hint);
+        steps.appendChild(actionRow(chip, cmd));
+        steps.appendChild(note);
+
+        connectBtn.addEventListener("click", function () {
+          steps.hidden = !steps.hidden;
+          connectBtn.setAttribute("aria-expanded", steps.hidden ? "false" : "true");
+        });
+
+        box.appendChild(title);
+        box.appendChild(text);
+        box.appendChild(acts);
+        box.appendChild(steps);
         return box;
       }
 
