@@ -423,6 +423,14 @@ def _load_feed(lab: Path, zone, day) -> tuple[bool, int, list[dict]]:
         return False, 0, []
     if not isinstance(data, dict):
         return False, 0, []
+    raw_date = data.get("date")
+    raw_gen = _parse_ts(data.get("generated"))
+    if raw_date is not None:
+        stamp_ok = isinstance(raw_date, str) and _DATE.fullmatch(raw_date) is not None and raw_date == day.isoformat()
+    else:
+        stamp_ok = raw_gen is not None and _day(raw_gen, zone) == day
+    if not stamp_ok:
+        return False, 0, []
     entries: list[dict] = []
     items = data.get("messages")
     if isinstance(items, list):
@@ -443,13 +451,8 @@ def _load_feed(lab: Path, zone, day) -> tuple[bool, int, list[dict]]:
                 "reply_to": None, "ts": item["ts"], "waiting_on_you": False, "thread": None,
             })
     entries.sort(key=lambda row: (_parse_ts(row["ts"]) or _EPOCH, row["summary"]), reverse=True)
-    raw_date = data.get("date")
-    raw_gen = _parse_ts(data.get("generated"))
-    stamp_ok = (raw_date == day.isoformat()) if isinstance(raw_date, str) and _DATE.fullmatch(raw_date) else (
-        raw_gen is not None and _day(raw_gen, zone) == day
-    )
     raw_count = data.get("count_today")
-    count = max(raw_count, len(entries)) if stamp_ok and type(raw_count) is int and raw_count >= 0 else len(entries)
+    count = max(raw_count, len(entries)) if type(raw_count) is int and raw_count >= 0 else len(entries)
     return True, count, entries
 
 

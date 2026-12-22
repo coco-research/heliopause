@@ -87,9 +87,28 @@ def test_readonly_message_feed_count_subjects_and_stale_or_symlink_safety(tmp_pa
     assert body["moving"][0]["from"]["label"] == "lab/alpha" and body["moving"][0]["to"]["label"] == "hq/beta"
 
     feed["date"] = "2026-10-21"
+    feed["generated"] = "2026-10-21T16:00:00Z"
     (lab / "messages-readonly.json").write_text(json.dumps(feed), encoding="utf-8")
     stale = now(lab, now=CLOCK)
-    assert stale["messages_connected"] is True and stale["counts"]["messages_today"] == 2
+    assert stale["messages_connected"] is False and stale["counts"]["messages_today"] == 0 and stale["moving"] == []
+    if shutil.which("node"):
+        proc = subprocess.run(["node", "-e", _JS, str(APP_JS), str(NOW_JS), json.dumps(stale)], capture_output=True, text=True, timeout=20)
+        assert proc.returncode == 0, proc.stderr + proc.stdout
+        rendered = json.loads(proc.stdout)["stale"]["text"]
+        assert "Messages not connected" in rendered and "0 messages today" not in rendered
+
+    for bad in (
+        {"date": "2026-10-21", "generated": "2026-10-22T15:00:00Z", "count_today": 3, "messages": []},
+        {"date": "not-a-date", "generated": "2026-10-22T15:00:00Z", "count_today": 3, "messages": []},
+        {"date": "not-a-date", "count_today": 3, "messages": []},
+        {"count_today": 3, "messages": []},
+    ):
+        (lab / "messages-readonly.json").write_text(json.dumps(bad), encoding="utf-8")
+        bb = now(lab, now=CLOCK)
+        assert bb["messages_connected"] is False and bb["counts"]["messages_today"] == 0 and bb["moving"] == []
+    (lab / "messages-readonly.json").write_text(json.dumps({"generated": "2026-10-22T15:00:00Z", "count_today": 3, "messages": []}), encoding="utf-8")
+    gen_ok = now(lab, now=CLOCK)
+    assert gen_ok["messages_connected"] is True and gen_ok["counts"]["messages_today"] == 3
 
     target = tmp_path / "outside.json"; target.write_text(json.dumps(feed), encoding="utf-8")
     sym = tmp_path / "sym"; sym.mkdir()
@@ -134,6 +153,11 @@ async function run(payload, rolesState) {
   return { text: text, hasLegacy: !!banner };
 }
 (async function () {
+  if (process.argv[3]) {
+    var stale = await run(JSON.parse(process.argv[3]), { mode: "own" });
+    process.stdout.write(JSON.stringify({ stale: stale }));
+    return;
+  }
   var disc = await run({
     generated: "2026-10-22T16:00:00Z", sentence: "Nothing yet. No tool has checked in.",
     counts: { messages_today: 0, jobs_done_today: 0, tools_connected: 0, repos: 2 },
