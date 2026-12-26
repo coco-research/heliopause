@@ -14,6 +14,7 @@ All notable changes to Heliopause are documented in this file.
 - Add `heliopause loop` (`init`, `seal`, `score`, `found`, `run`) local held-out scoring and evidence commands.
 - Add initial zero-dependency Rust `crates/heliopause-fs` workspace crate (fail-closed `openat`/`O_NOFOLLOW` filesystem boundary, path resolution, and credential scrubbing) alongside the Python runtime.
 - Distinguish a running server with no attached lab folder from a stopped server on the Now view, require check-in cards for seat status (`No check-in yet`), and support optional read-only message snapshots.
+- Use exact `"Nothing connected yet"` empty-state copy with a `"Connect a tool"` action on the Now view (`#60`).
 
 ## 1.0.0
 
