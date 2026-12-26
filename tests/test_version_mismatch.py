@@ -132,19 +132,30 @@ function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   }
   var deadline = Date.now() + 5000;
   while (Date.now() < deadline && !hasAlert()) await sleep(25);
-  var buttons = [], copyBtn = null;
+  var buttons = [], connectBtn = null, copyBtn = null;
   walk(view, function (n) {
     if (n.tag === "button") {
       buttons.push(n.textContent);
+      if (n.textContent === "Connect a tool") connectBtn = n;
       if (n.textContent === "Copy command") copyBtn = n;
     }
   });
+  var titleEl = findById(view, "hp-no-lab-title");
+  var stepsEl = findById(view, "hp-no-lab-steps");
+  var stepsHiddenBefore = stepsEl ? stepsEl.hidden : null;
+  var expandedBefore = connectBtn ? connectBtn.getAttribute("aria-expanded") : null;
+  if (cfg.clickConnect && connectBtn) { connectBtn.click(); await sleep(25); }
+  var stepsHiddenAfter = stepsEl ? stepsEl.hidden : null;
+  var expandedAfter = connectBtn ? connectBtn.getAttribute("aria-expanded") : null;
   if (cfg.clickCopy && copyBtn) { copyBtn.click(); await sleep(25); }
   var liveHead = findById(view, "hp-live");
   var out = {
-    text: view.textContent, live: liveHead ? liveHead.textContent : "",
+    text: view.textContent, title: titleEl ? titleEl.textContent : "",
+    live: liveHead ? liveHead.textContent : "",
     liveClass: liveHead ? liveHead.className : "", liveNarrow: liveNarrow.textContent,
-    hasAlert: hasAlert(), buttons: buttons, copied: copied, requests: reqs
+    hasAlert: hasAlert(), buttons: buttons, copied: copied, requests: reqs,
+    stepsHiddenBefore: stepsHiddenBefore, stepsHiddenAfter: stepsHiddenAfter,
+    expandedBefore: expandedBefore, expandedAfter: expandedAfter
   };
   if (typeof view._hpStop === "function") view._hpStop();
   intervals.forEach(clearInterval);
@@ -192,8 +203,18 @@ def _get(port: int, path: str) -> tuple[int, bytes]:
         conn.close()
 
 
-def _run_page(origin: str, assets: dict[str, str] | None = None, click_copy: bool = False) -> dict:
-    payload = json.dumps({"origin": origin, "assets": assets or {}, "clickCopy": click_copy})
+def _run_page(
+    origin: str,
+    assets: dict[str, str] | None = None,
+    click_copy: bool = False,
+    click_connect: bool = False,
+) -> dict:
+    payload = json.dumps({
+        "origin": origin,
+        "assets": assets or {},
+        "clickCopy": click_copy,
+        "clickConnect": click_connect,
+    })
     proc = subprocess.run(["node", "-e", _HARNESS, payload], capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr + proc.stdout
     return json.loads(proc.stdout)
@@ -207,16 +228,20 @@ def test_no_lab_server_shows_no_lab_message(tmp_path: Path) -> None:
         api_status, api_body = _get(port, "/api/now")
         assert page_status == 200 and "/app.js" in page_body.decode("utf-8")
         assert api_status == 404 and json.loads(api_body.decode("utf-8")) == {"error": "no lab"}
-        out = _run_page(f"http://127.0.0.1:{port}", click_copy=True)
+        out = _run_page(f"http://127.0.0.1:{port}", click_connect=True, click_copy=True)
     finally:
         _stop_server(proc)
     cmd = f"python3 -B -m atlas up --lab /path/to/lab --port {port}"
     assert out["hasAlert"] is True and "/api/now" in out["requests"]
-    assert "No lab folder connected" in out["text"], f"Expected no-lab message, got: {out['text']!r}"
-    assert "no lab folder is attached" in out["text"] and cmd in out["text"]
+    assert out["title"] == "Nothing connected yet"
+    assert "Connect one of your AI tools and its work shows up here." in out["text"]
+    assert "Connect a tool" in out["buttons"]
+    assert out["stepsHiddenBefore"] is True and out["expandedBefore"] == "false"
+    assert out["stepsHiddenAfter"] is False and out["expandedAfter"] == "true"
+    assert cmd in out["text"]
     assert "Copy command" in out["buttons"] and "Retry" in out["buttons"]
     assert out["copied"] == [cmd]
-    assert out["live"] == "No lab connected" and out["liveNarrow"] == "No lab connected"
+    assert out["live"] == "Nothing connected yet" and out["liveNarrow"] == "Nothing connected yet"
     assert "off" in out["liveClass"].split()
     assert "Heliopause stopped" not in out["text"]
     assert "Offline" not in out["text"] and "Offline" not in out["live"]
@@ -236,4 +261,4 @@ def test_stopped_server_shows_stopped_message(tmp_path: Path) -> None:
     assert out["hasAlert"] is True and "/api/now" in out["requests"]
     assert "Heliopause stopped at" in out["text"]
     assert out["live"].startswith("Offline since ")
-    assert "No lab folder connected" not in out["text"]
+    assert "Nothing connected yet" not in out["text"]
