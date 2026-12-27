@@ -308,7 +308,20 @@ def _hooks_old(lab: Path) -> bool:
 
     return bool(old_commands(lab) & _registered())
 
+def _plugin_hosts(lab: Path) -> list[str]:
+    from atlas import connect, plugin
+
+    hosts = list(plugin._installed())
+    try:
+        if lab.is_dir() and connect.is_connected("cursor", lab) and "cursor" not in hosts:
+            hosts.append("cursor")
+    except (OSError, ValueError, labfs.Refused):
+        pass
+    return hosts
+
 def doctor(argv: list[str] | None = None) -> int:
+    from atlas import plugin_install_cmd
+
     args = _parser("atlas doctor", port=True).parse_args(argv)
     lab = _lab_dir(args.lab)
     bad = not _ok("python", sys.version_info >= (3, 9), "install Python 3.9 or newer")
@@ -331,7 +344,11 @@ def doctor(argv: list[str] | None = None) -> int:
     elif _hooks_old(lab):
         print("hooks: FIX: the hook scripts are still in the lab, where agents can edit them: run atlas hooks to move them")
     else:
-        print("hooks: not connected: run atlas hooks")
+        hosts = _plugin_hosts(lab)
+        if hosts:
+            print(f"hooks: ok (plugin: {', '.join(hosts)})")
+        else:
+            print(f"hooks: not connected (optional: {plugin_install_cmd('claude')})")
     from atlas.memory import available as _memory_available, installed as _memory_installed
 
     lite = _memory_installed(lab)

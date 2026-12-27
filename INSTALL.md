@@ -149,7 +149,7 @@ cd ~/Heliopause && python3 -B -m atlas doctor
 
 Success: lab, board, feed-append, port and disk each print `ok`.
 
-In this version `hooks: not connected: run atlas hooks` is expected, because the plugin carries the hook. Never run `atlas hooks`. `memory: not included in this build` is also fine.
+With the plugin installed, `hooks: ok (plugin: claude)` prints `ok` (or `hooks: not connected (optional: ...)` when skipped); never run `atlas hooks`. `memory: not included in this build` is also fine.
 
 Tell the human those two lines. Stop on any other line that is not `ok`.
 

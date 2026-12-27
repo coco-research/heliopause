@@ -6,7 +6,7 @@ import json, socket, sys
 
 import pytest
 
-from atlas import hooks, init, labfs, lifecycle, roles
+from atlas import connect, hooks, init, labfs, lifecycle, paths, roles
 from atlas.__main__ import main
 from atlas.lifecycle import echo_job, uninstall
 
@@ -85,11 +85,59 @@ def test_doctor_fresh_ok_and_broken_json(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc:
         main(["doctor", "--lab", str(lab), "--port", str(port)])
     out = capsys.readouterr().out
-    assert exc.value.code == 0 and "FIX:" not in out and "not connected: run atlas hooks" in out
+    assert exc.value.code == 0 and "FIX:" not in out
+    assert "run atlas hooks" not in out
+    assert "hooks: not connected (optional:" in out
+    assert "plugin install --host claude" in out
     (lab / "atlas.json").write_text("{", encoding="utf-8")
     with pytest.raises(SystemExit) as exc:
         main(["doctor", "--lab", str(lab), "--port", str(port)])
     assert exc.value.code == 1 and "FIX:" in capsys.readouterr().out
+
+
+def test_doctor_recognizes_claude_and_cursor_plugins(tmp_path, monkeypatch, capsys):
+    home = _home(tmp_path, monkeypatch)
+    lab = tmp_path / "lab"
+    init.run(["--yes", "--dir", str(lab)])
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+
+    # Claude plugin recorded in <config>/plugin-hosts
+    hosts_file = home / paths.config_rel() / "plugin-hosts"
+    hosts_file.parent.mkdir(parents=True, exist_ok=True)
+    hosts_file.write_text("claude\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        main(["doctor", "--lab", str(lab), "--port", str(port)])
+    out = capsys.readouterr().out
+    assert exc.value.code == 0 and "hooks: ok (plugin: claude)" in out
+
+    # Cursor connected in <lab>/.cursor/hooks.json alongside Claude plugin
+    cursor_hooks = lab / ".cursor" / "hooks.json"
+    cursor_hooks.parent.mkdir(parents=True, exist_ok=True)
+    cursor_hooks.write_text(
+        json.dumps({"version": 1, "hooks": {ev: [{"command": connect.CURSOR_COMMAND}] for ev in connect._EVENTS}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(["doctor", "--lab", str(lab), "--port", str(port)])
+    out = capsys.readouterr().out
+    assert exc.value.code == 0 and "hooks: ok (plugin: claude, cursor)" in out
+
+    # Cursor only (remove Claude plugin-hosts)
+    hosts_file.unlink()
+    with pytest.raises(SystemExit) as exc:
+        main(["doctor", "--lab", str(lab), "--port", str(port)])
+    out = capsys.readouterr().out
+    assert exc.value.code == 0 and "hooks: ok (plugin: cursor)" in out
+
+    # Corrupt .cursor/hooks.json degrades cleanly without crashing doctor
+    cursor_hooks.write_text("{", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        main(["doctor", "--lab", str(lab), "--port", str(port)])
+    out = capsys.readouterr().out
+    assert exc.value.code == 0 and "hooks: not connected (optional:" in out and "run atlas hooks" not in out
 
 
 def test_echo_job_once(tmp_path, monkeypatch):

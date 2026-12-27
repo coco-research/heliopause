@@ -74,7 +74,7 @@ Then open <http://127.0.0.1:4300>. Check the setup with:
 python3 -B -m atlas doctor
 ```
 
-`hooks: not connected` and `memory: not included in this build` are expected in this version. The plugin carries the hook.
+`hooks: ok (plugin: claude)` shows when the plugin is installed (or `hooks: not connected (optional: ...)` when skipped); `memory: not included in this build` is expected in this version.
 
 On a managed computer, read option 1 in [INSTALL.md](INSTALL.md) first (release zips for this version are not published on GitHub Releases yet).
 
