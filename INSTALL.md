@@ -60,10 +60,10 @@ Tell the human the folder path.
 Skip this step unless the human asks for it. Write the profile before adopt:
 
 ```bash
-mkdir -p ~/heliopause-lab && printf '{"profile": "work"}\n' > ~/heliopause-lab/atlas.json
+mkdir -p ~/heliopause-lab && (set -C; printf '{"profile": "work"}\n' > ~/heliopause-lab/atlas.json)
 ```
 
-Success: `~/heliopause-lab/atlas.json` is that one line.
+Success: `~/heliopause-lab/atlas.json` is that one line. If the command says the file exists already, nothing was changed: open it, set `"profile": "work"` in it, and keep everything else.
 
 The profile turns memory off. Heliopause has no updater: it never checks for or downloads updates on its own.
 
