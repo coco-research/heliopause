@@ -13,9 +13,24 @@ ROOT = Path(__file__).resolve().parents[1]
 SSH_KEYGEN = "/usr/bin/ssh-keygen"
 _MARKER = "shasum -a 256 -c --status"
 _FENCE = re.compile(r"^```[^\n]*\n(.*?)^```", re.M | re.S)
+_README_VERIFY_HEADING = "## Verifying releases"
+_SECURITY_VERIFY_HEADING = "## Verifying a release"
+# interim pre-publish: SECURITY.md is checked unconditionally; README.md parity
+# and fingerprint checks run automatically whenever "## Verifying releases" is present.
 _HEADINGS = (
-    ("README.md", "## Verifying releases"),
-    ("SECURITY.md", "## Verifying a release"),
+    ("README.md", _README_VERIFY_HEADING),
+    ("SECURITY.md", _SECURITY_VERIFY_HEADING),
+)
+_RETIRED_CLAIMS_FORBIDDEN = (
+    "Available now",
+    "no telemetry",
+    "sends nothing of its own",
+    "Local only",
+)
+_PRE_PUBLISH_FORBIDDEN = (
+    "releases/tag/v1.0.0",
+    "releases/download/v1.0.0",
+    "Verified: heliopause-v1.0.0",
 )
 # Longer suffixes first so .zip.sha256 is not read as .zip.
 _SUFFIXES = (".zip.sha256", ".manifest.sig", ".zip", ".manifest")
@@ -44,8 +59,30 @@ def _block(filename: str, heading: str) -> str:
     return found[0]
 
 
+def _has_heading(path: Path, heading: str) -> bool:
+    return any(
+        line.strip() == heading
+        for line in path.read_text(encoding="utf-8").splitlines()
+    )
+
+
+def _readme_has_verify() -> bool:
+    return _has_heading(ROOT / "README.md", _README_VERIFY_HEADING)
+
+
+def _active_headings() -> list[tuple[str, str]]:
+    # interim pre-publish: SECURITY.md is checked unconditionally; README.md runs
+    # automatically whenever "## Verifying releases" is present.
+    active: list[tuple[str, str]] = []
+    for filename, heading in _HEADINGS:
+        if filename == "README.md" and not _readme_has_verify():
+            continue
+        active.append((filename, heading))
+    return active
+
+
 def _blocks() -> list[tuple[str, str]]:
-    return [(name, _block(name, heading)) for name, heading in _HEADINGS]
+    return [(name, _block(name, heading)) for name, heading in _active_headings()]
 
 
 def _signer_lines() -> list[str]:
@@ -123,8 +160,11 @@ def _published_names(block: str, script: str) -> set[str]:
 
 
 def test_verify_blocks_are_byte_identical() -> None:
-    readme, security = (block for _, block in _blocks())
-    assert readme == security, "first-install check differs between README.md and SECURITY.md"
+    security = _block("SECURITY.md", _SECURITY_VERIFY_HEADING)
+    # interim pre-publish: README.md parity runs automatically whenever "## Verifying releases" is present.
+    if _readme_has_verify():
+        readme = _block("README.md", _README_VERIFY_HEADING)
+        assert readme == security, "first-install check differs between README.md and SECURITY.md"
 
 
 def test_echoed_signer_line_matches_release_signers() -> None:
@@ -192,13 +232,19 @@ def test_readme_fingerprint_matches_release_signers(tmp_path: Path) -> None:
     fields = proc.stdout.split()
     assert len(fields) >= 2 and fields[1].startswith("SHA256:"), proc.stdout
     fingerprint = fields[1]
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    printed = re.findall(r"SHA256:[A-Za-z0-9+/]+={0,2}", readme)
-    assert printed, "README.md prints no SHA256: fingerprint"
-    assert set(printed) == {fingerprint}, (
-        f"README.md prints {sorted(set(printed))}; "
-        f"ssh-keygen -lf of atlas/release_signers is {fingerprint}"
-    )
+    # interim pre-publish: SECURITY.md fingerprint is checked unconditionally;
+    # README.md fingerprint is checked automatically whenever "## Verifying releases" is present.
+    files = ["SECURITY.md"]
+    if _readme_has_verify():
+        files.insert(0, "README.md")
+    for filename in files:
+        text = (ROOT / filename).read_text(encoding="utf-8")
+        printed = re.findall(r"SHA256:[A-Za-z0-9+/]+={0,2}", text)
+        assert printed, f"{filename} prints no SHA256: fingerprint"
+        assert set(printed) == {fingerprint}, (
+            f"{filename} prints {sorted(set(printed))}; "
+            f"ssh-keygen -lf of atlas/release_signers is {fingerprint}"
+        )
 
 
 def test_docs_omit_atlas_version_placeholder() -> None:
@@ -222,3 +268,27 @@ def test_security_key_change_line_is_the_approved_text() -> None:
         path = ROOT / filename
         if path.exists():
             assert "atlas update" not in path.read_text(encoding="utf-8"), filename
+
+
+def test_docs_have_no_retired_privacy_or_stage_claims() -> None:
+    hits: list[str] = []
+    for filename in ("README.md", "INSTALL.md"):
+        lower = (ROOT / filename).read_text(encoding="utf-8").lower()
+        for needle in _RETIRED_CLAIMS_FORBIDDEN:
+            if needle.lower() in lower:
+                hits.append(f"{filename}: {needle!r}")
+    assert hits == [], f"retired claims found: {hits}"
+
+
+def test_pre_publish_docs_have_no_dead_release_or_unverified_claims() -> None:
+    # interim pre-publish: while "## Verifying releases" is absent from README.md,
+    # neither README.md nor INSTALL.md may contain unpublished release links or Verified lines.
+    if _readme_has_verify():
+        return
+    hits: list[str] = []
+    for filename in ("README.md", "INSTALL.md"):
+        lower = (ROOT / filename).read_text(encoding="utf-8").lower()
+        for needle in _PRE_PUBLISH_FORBIDDEN:
+            if needle.lower() in lower:
+                hits.append(f"{filename}: {needle!r}")
+    assert hits == [], f"pre-publish forbidden strings found: {hits}"

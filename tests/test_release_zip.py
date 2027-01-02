@@ -126,6 +126,27 @@ def test_public_tree_ships_connect() -> None:
     assert "tests/test_connect.py" not in drops
 
 
+def _is_dropped(rel: str, drops: list[str]) -> bool:
+    return any(rel == drop or rel.startswith(drop + "/") for drop in drops)
+
+
+def test_public_tree_ships_demo_serve() -> None:
+    drops, _ = _exclude((ROOT / ".public-exclude").read_text(encoding="utf-8"))
+    assert not _is_dropped("scripts/demo_serve.py", drops)
+
+
+def test_scripts_are_excluded_or_allowed() -> None:
+    scripts_allowed = {"scripts/demo_serve.py"}
+    drops, _ = _exclude((ROOT / ".public-exclude").read_text(encoding="utf-8"))
+    tracked = subprocess.check_output(
+        ["git", "-C", str(ROOT), "ls-files", "scripts"],
+        text=True,
+    ).splitlines()
+    assert tracked
+    unaccounted = [rel for rel in tracked if rel not in scripts_allowed and not _is_dropped(rel, drops)]
+    assert unaccounted == [], f"tracked scripts neither excluded nor allowed: {unaccounted}"
+
+
 def _atlas_modules(path: Path) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     names: set[str] = set()
@@ -210,7 +231,8 @@ def _release_zip_body(tmp_path: Path, key: Path, agent: dict[str, str]) -> None:
     # clone has committed files only. The pack reads this checkout's rules.
     shutil.copy(ROOT / ".public-exclude", clone / ".public-exclude")
     shutil.copy(ROOT / "scripts" / "release-zip.sh", clone / "scripts" / "release-zip.sh")
-    subprocess.run(["git", "tag", "t-test"], cwd=clone, check=True)
+    git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-c", "tag.gpgsign=false", "tag", "t-test"], cwd=clone, check=True, env=git_env)
 
     out = tmp_path / "out"
     out.mkdir()
@@ -281,6 +303,8 @@ def _release_zip_body(tmp_path: Path, key: Path, agent: dict[str, str]) -> None:
         assert (tree / rel).read_text(encoding="utf-8") == "{}\n"
     assert any(item == "demo/generic" or item.startswith("demo/generic/") for item in paths)
     assert (tree / "demo" / "generic" / "atlas.json").is_file()
+    assert "scripts/demo_serve.py" in paths
+    assert (tree / "scripts" / "demo_serve.py").is_file()
     assert not any(item == "demo/home" or item.startswith("demo/home/") for item in paths)
     assert (tree / "atlas").is_dir()
     assert (tree / "README.md").is_file()
@@ -406,15 +430,20 @@ def test_release_zip_refuses_newline_name(tmp_path: Path) -> None:
         input=f"100644 blob {blob}\tbad\nname\0".encode(),
     ).decode().strip()
     env = os.environ.copy()
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_AUTHOR_NAME"] = "t"
     env["GIT_AUTHOR_EMAIL"] = "t@example.com"
     env["GIT_COMMITTER_NAME"] = "t"
     env["GIT_COMMITTER_EMAIL"] = "t@example.com"
     commit = subprocess.check_output(
-        ["git", "-C", str(repo), "commit-tree", tree, "-m", "nl"],
+        ["git", "-c", "commit.gpgsign=false", "-C", str(repo), "commit-tree", tree, "-m", "nl"],
         env=env,
     ).decode().strip()
-    subprocess.run(["git", "-C", str(repo), "tag", "v1", commit], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "tag.gpgsign=false", "-C", str(repo), "tag", "v1", commit],
+        check=True, capture_output=True, env=env,
+    )
     out = tmp_path / "out"
     proc = _run_release(tmp_path, repo, out)
     assert proc.returncode != 0, proc.stdout + proc.stderr

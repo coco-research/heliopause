@@ -19,7 +19,7 @@ PY = sys.executable
 CLOCK = datetime(2026, 10, 22, 16, 0, tzinfo=timezone.utc)
 MISSING = "m-" + "f" * 12
 _MEMBER = {"name", "tool", "state", "since", "repo", "waiting"}
-_NOW = {"generated", "sentence", "counts", "needs_you", "seats", "app_dir", "moving", "github"}
+_NOW = {"generated", "sentence", "counts", "messages_connected", "needs_you", "seats", "app_dir", "moving", "github"}
 _VIEW = {"id", "from", "to", "kind", "summary", "repo", "state", "reply_to", "ts", "waiting_on_you", "thread", "checks"}
 
 
@@ -288,7 +288,7 @@ def test_now_counts_needs_you_and_seats(tmp_path: Path) -> None:
     builder, second = body["seats"]["factory"]
     assert builder["name"] == "Builder" and builder["tool"] == "cursor" and builder["state"] == "maybe_waiting"
     assert builder["since"] == "2026-10-22T15:00:00Z" and builder["repo"] == "docs" and builder["waiting"] == 2
-    assert second == {"name": "Builder 2", "tool": "codex", "state": "idle", "since": None, "repo": None, "waiting": 2}
+    assert second == {"name": "Builder 2", "tool": "codex", "state": "no_checkin", "since": None, "repo": None, "waiting": 2}
 
 
 def test_moving_list_stops_at_eight(tmp_path: Path) -> None:

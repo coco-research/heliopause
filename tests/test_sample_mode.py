@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-_PORT_RE = re.compile(r"http://127\.0\.0\.1:(\d+)/api/state")
+_PORT_RE = re.compile(r"http://127\.0\.0\.1:(\d+)/")
 
 
 def _env(home: Path, tmp_dir: Path, **extra: str) -> dict[str, str]:

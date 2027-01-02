@@ -36,6 +36,10 @@ _REASONS = {
     "other": "Other",
 }
 _ID = re.compile(r"\Am-[0-9a-f]{12}\Z")
+_TOOL_SLUG = re.compile(r"\A[a-z0-9-]{1,32}\Z")
+_DATE = re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
+_FEED_FILE = "messages-readonly.json"
+_FEED_CAP = 256 * 1024
 _LIMIT = re.compile(r"\A[1-9]\d{0,3}\Z")
 _TS = re.compile(r"\A(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z\Z")
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)  # WHY: datetime.min overflows when shifted west of UTC
@@ -341,7 +345,7 @@ def _newest(cards: list[dict]) -> dict:
 
 def _seat_state(tool: str, card: dict | None, clock: datetime) -> str:
     if card is None:
-        return "idle"
+        return "no_checkin"
     state = card["state"]
     if tool in _QUIET and state == "working" and (clock - card["when"]).total_seconds() > _STALE_S:
         return "maybe_waiting"
@@ -388,6 +392,70 @@ def _seat_name(role: object, tool: object, factory: list[str]) -> str | None:
     return "Builder"
 
 
+def _endpoint(value: object) -> dict:
+    if isinstance(value, str) and value.strip():
+        return {"role": "", "tool": "", "label": value.strip()[:80]}
+    if isinstance(value, dict):
+        role = value.get("role") if isinstance(value.get("role"), str) else ""
+        tool = value.get("tool") if isinstance(value.get("tool"), str) else ""
+        out = {"role": role, "tool": tool}
+        label = value.get("label")
+        if isinstance(label, str) and label.strip():
+            out["label"] = label.strip()[:80]
+        return out
+    return {"role": "", "tool": ""}
+
+
+def _load_feed(lab: Path, zone, day) -> tuple[bool, int, list[dict]]:
+    """Optional read-only message snapshot inside lab. Links and hard links are skipped."""
+    try:
+        info = labfs.lstat(lab, _FEED_FILE)
+        if info is None or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > _FEED_CAP:
+            return False, 0, []
+        raw = labfs.read(lab, _FEED_FILE, cap=_FEED_CAP)
+    except OSError:
+        return False, 0, []
+    if not raw:
+        return False, 0, []
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return False, 0, []
+    if not isinstance(data, dict):
+        return False, 0, []
+    raw_date = data.get("date")
+    raw_gen = _parse_ts(data.get("generated"))
+    if raw_date is not None:
+        stamp_ok = isinstance(raw_date, str) and _DATE.fullmatch(raw_date) is not None and raw_date == day.isoformat()
+    else:
+        stamp_ok = raw_gen is not None and _day(raw_gen, zone) == day
+    if not stamp_ok:
+        return False, 0, []
+    entries: list[dict] = []
+    items = data.get("messages")
+    if isinstance(items, list):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            when = _parse_ts(item.get("ts"))
+            if when is None or _day(when, zone) != day:
+                continue
+            text = item.get("summary") if isinstance(item.get("summary"), str) else item.get("subject")
+            if not isinstance(text, str) or not text.strip():
+                continue
+            repo = item.get("repo") if isinstance(item.get("repo"), str) and item.get("repo") else None
+            state = item.get("state") if isinstance(item.get("state"), str) and item.get("state") in _STATE_OK else "done"
+            entries.append({
+                "id": None, "from": _endpoint(item.get("from")), "to": _endpoint(item.get("to")),
+                "kind": "note", "summary": text.strip()[:200], "repo": repo, "state": state,
+                "reply_to": None, "ts": item["ts"], "waiting_on_you": False, "thread": None,
+            })
+    entries.sort(key=lambda row: (_parse_ts(row["ts"]) or _EPOCH, row["summary"]), reverse=True)
+    raw_count = data.get("count_today")
+    count = max(raw_count, len(entries)) if type(raw_count) is int and raw_count >= 0 else len(entries)
+    return True, count, entries
+
+
 def _sample_seats(doc: dict, msgs: list[dict], cards: dict[str, list[dict]], clock: datetime) -> dict | None:
     """When a sample company defines named nodes, expose all of them in the exact seat shape."""
     company = doc.get("company")
@@ -403,15 +471,11 @@ def _sample_seats(doc: dict, msgs: list[dict], cards: dict[str, list[dict]], clo
         if role not in out or not isinstance(label, str) or not label.strip():
             continue
         tool = item.get("tool")
-        tool = tool if isinstance(tool, str) and tool in TOOLS else None
-        state = item.get("state")
-        if state not in ("idle", "working", "maybe_waiting", "needs_you"):
-            card = _newest(cards[tool]) if tool and tool in cards else None
-            state = _seat_state(tool, card, clock) if tool else "idle"
+        tool = tool if isinstance(tool, str) and _TOOL_SLUG.fullmatch(tool) else None
+        card = _newest(cards[tool]) if tool and tool in cards else None
+        state = _seat_state(tool, card, clock) if tool else "no_checkin"
+        since = None if card is None else card["ts"]
         repo = item.get("repo") if isinstance(item.get("repo"), str) and item.get("repo") else None
-        since = None
-        if tool and tool in cards and state == "working":
-            since = _newest(cards[tool])["ts"]
         out[role].append(_member(label.strip(), tool, state, since, repo, waiting[role]))
     return out
 
@@ -508,15 +572,20 @@ def now(lab, now: datetime | None = None, *, port: int | None = None, lab_arg: s
     cards = _load_cards(root)
     needs = [item for item in views if item["waiting_on_you"]]
     needs.sort(key=lambda item: (_when(item), item["id"]))
+    feed_connected, feed_count, feed_rows = _load_feed(root, zone, today)
     moving = [item for item in views if _day(_when(item), zone) == today]
-    moving.sort(key=lambda item: (_when(item), item["id"]), reverse=True)
+    moving.extend(feed_rows)
+    moving.sort(key=lambda item: (_when(item), item.get("id") or "", item.get("summary") or ""), reverse=True)
     failed = sum(1 for msg in stored if msg.get("kind") == "job" and msg.get("state") == "failed")
     moving_jobs = sum(1 for msg in stored if msg.get("kind") == "job" and msg.get("state") in _OPEN)
     counts = _counts(root, stored, cards, zone, today)
+    if feed_count:
+        counts["messages_today"] += feed_count
     out = {
         "generated": _generated(clock),
         "sentence": _sentence(len(needs), failed, moving_jobs, counts["messages_today"], counts["tools_connected"]),
         "counts": counts,
+        "messages_connected": bool(stored) or bool(cards) or feed_connected,
         "needs_you": needs,
         "seats": _seats(root, stored, cards, clock, bool(needs)),
         "app_dir": _shown_path(Path(__file__).resolve().parents[1]),

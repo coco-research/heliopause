@@ -101,6 +101,7 @@
   }
 
   function person(seats, ref) {
+    if (ref && typeof ref.label === "string" && ref.label) return ref.label;
     var role = ref && ref.role;
     var tool = ref && ref.tool;
     var list = (seats && role && seats[role]) || [];
@@ -137,6 +138,7 @@
   }
 
   function memberMark(state, n, isYou) {
+    if (state === "no_checkin") return mark("○", "No check-in yet", "idle");
     if (state === "working") return mark("●", "Working", "work");
     if (state === "maybe_waiting") return mark("◇", "Maybe waiting", "wait");
     if (state === "needs_you") return mark("◇", n + " waiting", "wait");
@@ -166,15 +168,25 @@
     return n;
   }
 
+  function messagesConnected(data) {
+    if (!data) return false;
+    if (typeof data.messages_connected === "boolean") return data.messages_connected;
+    const counts = data.counts || {};
+    return (counts.messages_today || 0) > 0 || (counts.tools_connected || 0) > 0 || (data.moving || []).length > 0;
+  }
+
   function subLine(data, moving, blank) {
     var counts = data.counts || {};
     var msgs = counts.messages_today || 0;
     var repos = counts.repos || 0;
     var done = counts.jobs_done_today || 0;
-    var head = nWord(msgs, "message", "messages") + " today · ";
+    const head = messagesConnected(data) ? nWord(msgs, "message", "messages") + " today · " : "Messages not connected · ";
     var tail = done > 0 ? " · queue " + done + " done" : "";
     if (blank) return head + nWord(counts.tools_connected || 0, "tool", "tools") + " connected · " + nWord(repos, "repo", "repos") + tail;
-    return head + nWord(jobsMoving(moving), "job", "jobs") + " moving · " + nWord(repos, "repo", "repos") + tail;
+    const mid = (counts.tools_connected === 0 && jobsMoving(moving) === 0)
+      ? nWord(0, "tool", "tools") + " connected"
+      : nWord(jobsMoving(moving), "job", "jobs") + " moving";
+    return head + mid + " · " + nWord(repos, "repo", "repos") + tail;
   }
 
   function factoryWaiting(data) {
@@ -254,14 +266,18 @@
     }
   }
 
-  function setLive(downAt) {
-    var text = downAt ? "Offline since " + downAt : "Live";
-    var ids = ["hp-live", "hp-live-narrow"];
-    for (var i = 0; i < ids.length; i++) {
-      var node = document.getElementById(ids[i]);
+  function isNoLabError(err) {
+    return !!(err && err.status === 404 && err.reason === "no lab");
+  }
+
+  function setLive(downAt, missingLab) {
+    const text = missingLab ? "Nothing connected yet" : (downAt ? "Offline since " + downAt : "Live");
+    const ids = ["hp-live", "hp-live-narrow"];
+    for (let i = 0; i < ids.length; i++) {
+      const node = document.getElementById(ids[i]);
       if (!node) continue;
       node.textContent = text;
-      if (node.classList) node.classList.toggle("off", !!downAt);
+      if (node.classList) node.classList.toggle("off", !!(downAt || missingLab));
     }
   }
 
@@ -274,6 +290,7 @@
     title: "Now",
     render: function (root, ctx) {
       var stoppedAt = null;
+      var noLab = false;
       var last = null;
       var appDir = "";
       var drawn = "";
@@ -308,11 +325,18 @@
       }
 
       function viewKey(data, downAt) {
-        return (downAt || "") + "\n" + canon(data);
+        return (noLab ? "no-lab" : (downAt || "")) + "\n" + canon(data);
+      }
+
+      function seatsChosen(rolesState) {
+        const roles = rolesState && rolesState.roles;
+        if (!roles) return false;
+        return !!(roles.hq || roles.lab || (roles.factory && roles.factory.length));
       }
 
       function isLegacyHidden() {
         if (legacyDismissed) return true;
+        if (seatsChosen(HP.rolesState)) return true;
         try { return typeof localStorage !== "undefined" && localStorage.getItem("heliopause.legacy-banner") === "hidden"; }
         catch (e) { return false; }
       }
@@ -452,11 +476,12 @@
         else if (rolesState.migration && rolesState.migration.legacy && !isLegacyHidden()) root.appendChild(legacyBanner(rolesState.migration));
         var head = pageHead(data, downAt);
         root.appendChild(head);
-        if (downAt) root.appendChild(banner(downAt));
-        var body = el("div", downAt ? "stale" : "");
+        if (noLab) root.appendChild(noLabBanner());
+        else if (downAt) root.appendChild(banner(downAt));
+        var body = el("div", (downAt || noLab) ? "stale" : "");
         if (data) fill(body, data);
         root.appendChild(body);
-        setLive(downAt);
+        setLive(downAt, noLab);
         if (!data) return;
         var n = (data.needs_you || []).length;
         document.title = n ? "(" + n + ") Heliopause" : "Heliopause";
@@ -510,30 +535,32 @@
             return;
           }
           if (next.app_dir) appDir = String(next.app_dir);
-          // A good fetch always ends a stop, even when nothing else changed.
-          var wasDown = stoppedAt;
+          // A good fetch always ends a stop or no-lab state, even when nothing else changed.
+          var wasDown = stoppedAt || noLab;
           stoppedAt = null;
+          noLab = false;
           // Same body (ignore generated): keep the sheet, focus and hover.
           if (viewKey(next, null) === drawn) {
-            if (wasDown) setLive(null);
+            if (wasDown) setLive(null, false);
             return;
           }
           last = next;
           var composerIdle = composerOpen && composerState && !composerState.sending && !composerState.delivered && !composerState.error;
           if (sheet || composerIdle) {
             dirty = true;
-            setLive(null);
+            setLive(null, false);
             return;
           }
           draw(last, null);
-        }, function () {
+        }, function (err) {
           if (dead) return;
-          if (!stoppedAt) stoppedAt = localHM();
+          noLab = isNoLabError(err);
+          stoppedAt = noLab ? null : (stoppedAt || localHM());
           if (viewKey(last, stoppedAt) === drawn) return;
           var composerIdle = composerOpen && composerState && !composerState.sending && !composerState.delivered && !composerState.error;
           if (sheet || composerIdle) {
             dirty = true;
-            setLive(stoppedAt);
+            setLive(stoppedAt, noLab);
             return;
           }
           draw(last, stoppedAt);
@@ -564,9 +591,9 @@
           left.appendChild(sub);
         }
         ph.appendChild(left);
-        var live = el("span", "live" + (downAt ? " off" : ""));
+        const live = el("span", "live" + ((downAt || noLab) ? " off" : ""));
         live.id = "hp-live";
-        live.textContent = downAt ? "Offline since " + downAt : "Live";
+        live.textContent = noLab ? "Nothing connected yet" : (downAt ? "Offline since " + downAt : "Live");
         ph.appendChild(live);
         return ph;
       }
@@ -575,6 +602,84 @@
         var s = String(arg);
         if (/^[A-Za-z0-9._\/~+-]+$/.test(s)) return s;
         return "'" + s.replace(/'/g, "'\\''") + "'";
+      }
+
+      function actionRow(chip, copyText) {
+        var copy = el("button", "btn btn-sm");
+        copy.type = "button";
+        copy.textContent = "Copy command";
+        copy.addEventListener("click", function () {
+          var clip = navigator.clipboard;
+          function selectChip() {
+            var r = document.createRange();
+            r.selectNodeContents(chip);
+            var s = window.getSelection();
+            s.removeAllRanges();
+            s.addRange(r);
+          }
+          if (!clip || !clip.writeText) return selectChip();
+          clip.writeText(copyText).then(function () { copy.textContent = "Copied"; }, selectChip);
+        });
+        var retry = el("button", "btn btn-sm");
+        retry.type = "button";
+        retry.textContent = "Retry";
+        retry.addEventListener("click", function () { pull(); });
+        var row = el("div", "cmd-row");
+        row.appendChild(chip);
+        row.appendChild(copy);
+        row.appendChild(retry);
+        return row;
+      }
+
+      function noLabBanner() {
+        const port = (typeof location !== "undefined" && location && location.port) ? String(location.port) : "";
+        const cmd = "python3 -B -m atlas up --lab /path/to/lab" + (port ? " --port " + port : "");
+        const host = "127.0.0.1:" + (port || "4300");
+        const box = el("section", "down no-lab");
+        box.setAttribute("role", "alert");
+        box.setAttribute("aria-labelledby", "hp-no-lab-title");
+
+        const title = el("h1", "no-lab-title");
+        title.id = "hp-no-lab-title";
+        title.textContent = "Nothing connected yet";
+
+        const text = el("p", "no-lab-text");
+        text.textContent = "Connect one of your AI tools and its work shows up here.";
+
+        const acts = el("div", "no-lab-acts");
+        const connectBtn = el("button", "btn btn-accent");
+        connectBtn.type = "button";
+        connectBtn.setAttribute("data-action", "connect-tool");
+        connectBtn.setAttribute("aria-expanded", "false");
+        connectBtn.setAttribute("aria-controls", "hp-no-lab-steps");
+        connectBtn.textContent = "Connect a tool";
+        acts.appendChild(connectBtn);
+
+        const steps = el("div", "no-lab-steps");
+        steps.id = "hp-no-lab-steps";
+        steps.hidden = true;
+        const hint = el("p", "no-lab-hint");
+        hint.textContent = "Start Heliopause with a lab folder:";
+        const chip = el("code", "cmd");
+        const run = el("span");
+        run.textContent = cmd;
+        chip.appendChild(run);
+        const note = el("p", "repo");
+        note.textContent = "Connected to " + host + ". Replace /path/to/lab with your lab folder.";
+        steps.appendChild(hint);
+        steps.appendChild(actionRow(chip, cmd));
+        steps.appendChild(note);
+
+        connectBtn.addEventListener("click", function () {
+          steps.hidden = !steps.hidden;
+          connectBtn.setAttribute("aria-expanded", steps.hidden ? "false" : "true");
+        });
+
+        box.appendChild(title);
+        box.appendChild(text);
+        box.appendChild(acts);
+        box.appendChild(steps);
+        return box;
       }
 
       function banner(time) {
@@ -602,36 +707,13 @@
         var run = el("span");
         run.textContent = cmd;
         chip.appendChild(run);
-        var copy = el("button", "btn btn-sm");
-        copy.type = "button";
-        copy.textContent = "Copy command";
-        copy.addEventListener("click", function () {
-          var clip = navigator.clipboard;
-          function selectChip() {
-            var r = document.createRange();
-            r.selectNodeContents(chip);
-            var s = window.getSelection();
-            s.removeAllRanges();
-            s.addRange(r);
-          }
-          if (!clip || !clip.writeText) return selectChip();
-          clip.writeText(up).then(function () { copy.textContent = "Copied"; }, selectChip);
-        });
-        var retry = el("button", "btn btn-sm");
-        retry.type = "button";
-        retry.textContent = "Retry";
-        retry.addEventListener("click", function () { pull(); });
-        var row = el("div", "cmd-row");
-        row.appendChild(chip);
-        row.appendChild(copy);
-        row.appendChild(retry);
         var reach = el("p", "repo");
         reach.textContent = "Could not reach Heliopause on " + host + ".";
         var note = el("p");
         note.textContent = "Reports sent while it was stopped may not arrive.";
         down.appendChild(mark("▲", "Heliopause stopped at " + time + ".", "fail"));
         down.appendChild(lead);
-        down.appendChild(row);
+        down.appendChild(actionRow(chip, up));
         down.appendChild(reach);
         down.appendChild(note);
         return down;
@@ -967,7 +1049,8 @@
         id.appendChild(b);
         id.appendChild(tool);
         var waiting = m.waiting || 0;
-        var state = m.state || "idle";
+        let state = m.state || "no_checkin";
+        if (!isYou && !m.since && (state === "working" || state === "idle" || state === "maybe_waiting")) state = "no_checkin";
         var n = waiting;
         if (state === "needs_you" && !n) n = 1;
         top.appendChild(id);
@@ -976,8 +1059,8 @@
         var taskText = "";
         if (isYou && (state === "needs_you" || waiting > 0)) taskText = "Final yes on every ask. Approve or decline in Waiting on you.";
         else if (isYou) taskText = "Asks from Lab appear here when they arrive.";
-        else if (blank && first && state === "idle" && role === "lab") taskText = "No job yet. Ask Planner for a plan in its chat.";
-        else if (blank && first && state === "idle" && role === "factory") taskText = "Waiting for its first job.";
+        else if (blank && first && (state === "idle" || state === "no_checkin") && role === "lab") taskText = "No job yet. Ask Planner for a plan in its chat.";
+        else if (blank && first && (state === "idle" || state === "no_checkin") && role === "factory") taskText = "Waiting for its first job.";
         if (taskText) {
           var task = el("div", "task");
           task.textContent = taskText;
@@ -1056,6 +1139,8 @@
               lastSentId = res && res.id ? res.id : "";
               return ctx.api("/api/now").then(function (fresh) {
                 last = fresh || last;
+                stoppedAt = null;
+                noLab = false;
                 var total = fresh && fresh.counts ? fresh.counts.messages_today : undefined;
                 if (composerState && !composerState.cancelled) {
                   composerState.delivered = { res: res, target: target, totalMsgs: total };
@@ -1075,7 +1160,11 @@
         }
         if (!moving.length) {
           var p = el("p", "empty");
-          p.appendChild(document.createTextNode("No messages yet today. When Planner sends Builder a job, it shows here. "));
+          p.appendChild(document.createTextNode(
+            messagesConnected(data)
+              ? "No messages yet today. When Planner sends Builder a job, it shows here. "
+              : "Messages are not connected yet. Connect a tool or read-only message log to see activity here. "
+          ));
           var btn = el("button", "btn btn-sm");
           btn.type = "button";
           btn.setAttribute("data-action", "open-test-composer");

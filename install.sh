@@ -71,7 +71,7 @@ HOME_CLEAN=${HOME%/}
 
 show_path() {
   case "$1" in
-    "$HOME_CLEAN"/*) printf '~/%s' "${1#"$HOME_CLEAN"/}" ;;
+    "$HOME_CLEAN"/*) printf '%s/%s' '~' "${1#"$HOME_CLEAN"/}" ;;
     "$HOME_CLEAN") printf '~' ;;
     *) printf '%s' "$1" ;;
   esac
@@ -213,7 +213,7 @@ write_launcher "$BIN/atlas"
 
 SHOWN_BIN=$(show_path "$BIN")
 printf 'Wrote %s/heliopause and %s/atlas\n' "$SHOWN_BIN" "$SHOWN_BIN"
-printf 'Installed. Nothing else on this Mac was changed.\n'
+printf 'Installed. Nothing else on this machine was changed.\n'
 printf '\nNext: heliopause up   then open http://127.0.0.1:4300\n'
 case ":${PATH:-}:" in
   *":$BIN:"*) ;;

@@ -319,6 +319,45 @@
   color: var(--ink-2);
 }
 .hp .down .cmd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hp .down.no-lab {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 24px;
+  gap: 8px;
+  max-width: 560px;
+}
+.hp .down.no-lab .no-lab-title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.hp .down.no-lab .no-lab-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 21px;
+  color: var(--ink-2);
+}
+.hp .down.no-lab .no-lab-acts {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.hp .down.no-lab .no-lab-acts .btn { min-height: 40px; padding: 0 16px; }
+.hp .down.no-lab .no-lab-steps {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hp .down.no-lab .no-lab-steps[hidden] { display: none; }
+.hp .down.no-lab .no-lab-hint { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-2); }
 .hp .down code.cmd { font-family: var(--mono); font-size: 13px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; flex: 0 1 auto; overflow-wrap: anywhere; }
 .hp .down code.cmd > span { display: inline-block; max-width: 100%; }
 .hp .stale { opacity: 0.45; filter: grayscale(1); pointer-events: none; }

@@ -89,6 +89,7 @@
   applyTheme(storedTheme());
 
   var TOOL_NAMES = {
+    "antigravity": "Antigravity",
     "claude-code": "Claude Code",
     "cursor": "Cursor",
     "codex": "Codex",

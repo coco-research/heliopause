@@ -160,11 +160,20 @@ def echo_job(lab: Path) -> bool:
     _board(lab, f"{stamp} · Worker · done · Echo job delivered")
     return True
 
+def _port_arg(value: str) -> int:
+    try:
+        port = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"port must be an integer between 0 and 65535, got {value!r}") from None
+    if not 0 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"port must be between 0 and 65535, got {port}")
+    return port
+
 def _parser(prog: str, port: bool = False, removing: bool = False, demo: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=prog)
     parser.add_argument("--lab", default=None, help="lab folder (default: ~/heliopause-lab, or an existing ~/atlas-lab)")
     if port:
-        parser.add_argument("--port", type=int, default=4300)
+        parser.add_argument("--port", type=_port_arg, default=4300)
     if demo:
         parser.add_argument("--demo", action="store_true", help="open the Acme Studio sample company in a throwaway folder")
         parser.add_argument("--sample-dir", default=None, help=argparse.SUPPRESS)

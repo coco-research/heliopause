@@ -77,9 +77,12 @@ def test_install_happy_path_and_idempotent(tmp_path: Path) -> None:
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
     )
     assert first.returncode == 0, first.stderr + first.stdout
-    assert "Installed. Nothing else on this Mac was changed." in first.stdout
+    assert f"Cloning {TAG} into ~/.local/share/heliopause/{TAG} ok" in first.stdout
+    assert "Wrote ~/.local/bin/heliopause and ~/.local/bin/atlas" in first.stdout
+    assert "Installed. Nothing else on this machine was changed." in first.stdout
+    assert "on this Mac" not in first.stdout
     assert "Next: heliopause up" in first.stdout
-    assert 'export PATH="$HOME/.local/bin:$PATH"' in first.stdout
+    assert '~/.local/bin is not on your PATH. Add it with:  export PATH="$HOME/.local/bin:$PATH"' in first.stdout
     combined = first.stdout + first.stderr
     assert "detached HEAD" not in combined
     assert "Note: switching to" not in combined
@@ -109,6 +112,7 @@ def test_install_happy_path_and_idempotent(tmp_path: Path) -> None:
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
     )
     assert second.returncode == 0, second.stderr + second.stdout
+    assert f"Already have {TAG} in ~/.local/share/heliopause/{TAG} ok" in second.stdout
     assert _snap(home) == before
     mtimes_after = {
         name: (home / ".local" / "bin" / name).stat().st_mtime_ns for name in ("heliopause", "atlas")

@@ -90,6 +90,28 @@ jobs:
         shell: bash
         run: python -m pytest tests/test_first_run_e2e.py -q -rs
 
+  rust:
+    name: cargo (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: cargo fmt, clippy, and test
+        shell: bash
+        run: |
+          rustc --version
+          cargo --version
+          cargo fmt --all -- --check
+          cargo clippy --workspace --locked --offline --all-targets -- -D warnings
+          cargo test --workspace --locked --offline
+
 # ponytail: ceiling = ubuntu-24.04 and macos-15 only, so no Intel mac and no
 # Windows leg is covered; upgrade path = add windows-latest or macos-13 to the
 # os matrix when a platform-specific bug needs it.

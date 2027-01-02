@@ -2,6 +2,7 @@
 
 import ast
 import builtins
+import errno
 import io
 import json
 import mmap
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from atlas import adopt
+from atlas import adopt, labfs
 from atlas.__main__ import main
 
 FIX = Path(__file__).parent / "fixtures" / "adopt"
@@ -456,3 +457,62 @@ def test_apply_without_yes_leaves_the_lab_unwritten(tmp_path, capsys, monkeypatc
         main(["adopt", "--apply", "--home", str(home), "--lab", str(lab)])
     assert exc.value.code == 2
     assert not lab.exists()
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root bypasses chmod 0o500")
+def test_scan_readonly_lab_parent_reports_path(tmp_path, capsys):
+    home = tmp_path / "home"
+    home.mkdir()
+    parent = tmp_path.resolve() / "readonly-parent"
+    parent.mkdir()
+    lab = parent / "x"
+    parent.chmod(0o500)
+    try:
+        code = adopt.run(["--scan", "--home", str(home), "--lab", str(lab)])
+    finally:
+        parent.chmod(0o700)
+    err = capsys.readouterr().err
+    assert code == 1
+    assert str(lab) in err
+    assert os.strerror(errno.EACCES) in err
+    assert "Traceback" not in err
+
+
+def test_os_error_formats_filename_and_fallback():
+    with_name = PermissionError(errno.EACCES, "Permission denied", "/tmp/ro/x")
+    assert adopt._os_error(with_name, Path("/tmp/fallback")) == "/tmp/ro/x: Permission denied"
+    no_name = OSError(errno.EACCES, "Permission denied")
+    assert adopt._os_error(no_name, Path("/tmp/lab")) == "/tmp/lab: Permission denied"
+    assert adopt._os_error(no_name) == "Permission denied"
+    already_named = OSError("cannot read /tmp/lab")
+    assert adopt._os_error(already_named, Path("/tmp/lab")) == "cannot read /tmp/lab"
+    plain = OSError("disk full")
+    assert adopt._os_error(plain, Path("/tmp/lab")) == "/tmp/lab: disk full"
+    refused = labfs.Refused("/tmp/lab/.atlas", ".atlas/ is a symlink")
+    assert adopt._os_error(refused, Path("/tmp/lab")) == "refusing /tmp/lab/.atlas: .atlas/ is a symlink"
+
+
+def test_adopt_subcommands_report_path_on_os_error(tmp_path, monkeypatch, capsys):
+    lab = tmp_path / "lab"
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    boom = OSError(errno.EACCES, "Permission denied")
+
+    def fail(*_args, **_kwargs):
+        raise boom
+
+    monkeypatch.setattr(adopt, "uninstall", fail)
+    assert adopt.run(["--uninstall", "--lab", str(lab)]) == 1
+    err = capsys.readouterr().err
+    assert str(lab) in err and "Permission denied" in err
+
+    monkeypatch.setattr(adopt, "_put_stub", fail)
+    monkeypatch.setattr(adopt, "find_git", lambda **_kwargs: None)
+    assert adopt.run(["--mark", str(proj), "--lab", str(lab)]) == 1
+    err = capsys.readouterr().err
+    assert str(lab) in err and "Permission denied" in err
+
+    monkeypatch.setattr(adopt, "_store_mark", fail)
+    assert adopt.run(["--unmark", str(proj), "--lab", str(lab)]) == 1
+    err = capsys.readouterr().err
+    assert str(lab) in err and "Permission denied" in err

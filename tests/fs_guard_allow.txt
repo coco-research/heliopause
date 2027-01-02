@@ -18,3 +18,4 @@ atlas/kit/__init__.py:_run:shutil.which only searches PATH for a host CLI (stat 
 atlas/kit/__init__.py:_command_version:shutil.which only searches PATH for a tool's CLI (stat calls); it writes nothing.
 atlas/role_brief.py:_editor:shutil.which only searches PATH for vi as the fallback editor; it writes nothing.
 atlas/__main__.py:_reexec:os.execve re-executes this server on POST /api/mode/{sample,own} behind _ui_gate with fixed heliopause up args or saved startup argv.
+atlas/turn.py:_make_worktree:tempfile.mkdtemp creates an isolated temp directory outside the repo for a turn worktree so the agent cannot walk up to the sealed held-out folder; removed in run_turn finally.
