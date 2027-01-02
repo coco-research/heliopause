@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 from pathlib import Path
 
-from atlas import init, lifecycle
+from atlas import init, labfs, lifecycle
 
 
 def _mode(path: Path) -> int:
@@ -160,3 +161,37 @@ def test_up_ignores_symlinked_marker_and_still_tightens(tmp_path: Path, monkeypa
     assert _mode(lab / "board.md") == 0o600
     assert (lab / ".atlas" / "modes-tightened").is_symlink()
     assert _mode(outside) == 0o644
+
+
+def test_tighten_dir_continues_past_child_oserror(tmp_path: Path, monkeypatch) -> None:
+    lab = tmp_path / "lab"
+    inbox = lab / "inbox"
+    sub = inbox / "c-sub"
+    sub.mkdir(parents=True)
+    bad = inbox / "a-bad.md"
+    sibling = inbox / "b-good.md"
+    nested = sub / "nested.md"
+    for path in (bad, sibling, nested):
+        path.write_text("data\n", encoding="utf-8")
+        path.chmod(0o644)
+    for folder in (lab, inbox, sub):
+        folder.chmod(0o755)
+
+    real_stat = os.stat
+
+    def failing_stat(path, *args, **kwargs):
+        if path == "a-bad.md" and kwargs.get("dir_fd") is not None and kwargs.get("follow_symlinks") is False:
+            raise PermissionError(errno.EACCES, "permission denied", path)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", failing_stat)
+
+    changed = labfs.tighten_lab(lab, (), (("inbox", 0o600),))
+
+    assert _mode(lab) == 0o700
+    assert _mode(inbox) == 0o700
+    assert _mode(bad) == 0o644
+    assert _mode(sibling) == 0o600
+    assert _mode(sub) == 0o700
+    assert _mode(nested) == 0o600
+    assert changed == 5
