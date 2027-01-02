@@ -648,16 +648,21 @@ def _tighten_dir_fd(dfd: int, name: str, dir_mode: int, file_mode: int) -> int:
         return 0
     changed = _fchmod_dir(cfd, dir_mode)
     try:
-        for child in sorted(os.listdir(cfd)):
-            cst = _lstat(child, cfd)
-            if cst is None or stat.S_ISLNK(cst.st_mode):
+        try:
+            children = sorted(os.listdir(cfd))
+        except OSError:
+            return changed
+        for child in children:
+            try:
+                cst = _lstat(child, cfd)
+                if cst is None or stat.S_ISLNK(cst.st_mode):
+                    continue
+                if stat.S_ISDIR(cst.st_mode):
+                    changed += _tighten_dir_fd(cfd, child, dir_mode, file_mode)
+                elif stat.S_ISREG(cst.st_mode) and _tighten_file_fd(cfd, child, file_mode):
+                    changed += 1
+            except OSError:
                 continue
-            if stat.S_ISDIR(cst.st_mode):
-                changed += _tighten_dir_fd(cfd, child, dir_mode, file_mode)
-            elif stat.S_ISREG(cst.st_mode) and _tighten_file_fd(cfd, child, file_mode):
-                changed += 1
-    except OSError:
-        pass
     finally:
         os.close(cfd)
     return changed
