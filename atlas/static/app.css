@@ -7,7 +7,6 @@
   min-width: 0;
   background: var(--paper);
   color: var(--ink);
-  font-variant-numeric: tabular-nums;
 }
 .hp > .ptop { display: none; }
 .hp > .rail { grid-column: 1; grid-row: 1; }
@@ -400,16 +399,13 @@
 .hp .skel-col { display: grid; gap: 8px; }
 .hp .skel-rows { display: grid; gap: 14px; padding-top: 16px; }
 
-/* Restore tabular numerals after rules that use the font shorthand. */
+/* Keep tabular numerals on mono numeric/time/status elements only, after font shorthands. */
 .hp .rail-foot .a,
-.hp .ph h1,
 .hp .eyebrow,
 .hp .ph .sub,
 .hp .live,
-.hp .sec-h h2,
 .hp .sec-h h2 .c,
 .hp .repo,
-.hp .ask h3,
 .hp .tool .meta,
 .hp .wire .lbl,
 .hp .msg .t,
