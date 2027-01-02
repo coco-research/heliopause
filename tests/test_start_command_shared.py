@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from atlas import init, screens
 from node_run import node_run
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,9 +59,10 @@ async function run(cfg) {
 (async function () {
   var b = env("").sb, hasHelper = typeof b.HP.startCommand === "function", hasQuote = typeof b.HP.shellQuote === "function";
   var quoted = hasQuote ? { safe: b.HP.shellQuote("/tmp/a_b-c.d~+1"), spacedQuote: b.HP.shellQuote("/tmp/my's lab") } : null;
+  var quotedTilde = typeof b.HP.shellQuoteDir === "function" ? b.HP.shellQuoteDir("~") : null;
   var cases = JSON.parse(process.argv[4]), results = {};
   for (var i = 0; i < cases.length; i++) results[cases[i][0]] = await run({ locPort: cases[i][1], data: cases[i][2] === null ? null : payload(cases[i][2]) });
-  process.stdout.write(JSON.stringify({ hasHelper, hasQuote, quoted, results }));
+  process.stdout.write(JSON.stringify({ hasHelper, hasQuote, quoted, quotedTilde, results }));
 })().catch((err) => { console.error(err && err.stack ? err.stack : err); process.exit(1); });
 """
 
@@ -78,6 +82,9 @@ def test_shared_start_command_matches_in_helper_now_and_welcome() -> None:
         ("launcherDefault", "", {"launcher": True, "port": 4300, "app_dir": "~/Heliopause"}, "heliopause up", "heliopause up"), ("launcherCustom", "", {"launcher": True, "port": 4311, "lab": "X"}, "heliopause up --port 4311 --lab X", "heliopause up --port 4311 --lab X"),
         ("launcherQuotedLab", "", {"launcher": True, "port": 4300, "lab": "/tmp/my's lab"}, "heliopause up --lab '/tmp/my'\\''s lab'", "heliopause up --lab '/tmp/my'\\''s lab'"),
         ("cloneDefault", "", {"port": 4300, "app_dir": "~/Heliopause"}, "python3 -B -m atlas up", "cd ~/Heliopause && python3 -B -m atlas up"), ("cloneOnlyLab", "", {"port": 4300, "lab": "X", "app_dir": "~/Heliopause"}, "python3 -B -m atlas up --lab X", "cd ~/Heliopause && python3 -B -m atlas up --lab X"),
+        ("cloneSpacedAbsDir", "", {"port": 4300, "app_dir": "/tmp/my app/Heliopause"}, "python3 -B -m atlas up", "cd '/tmp/my app/Heliopause' && python3 -B -m atlas up"),
+        ("cloneSpacedHomeDir", "", {"port": 4300, "app_dir": "~/My Folder/Heliopause"}, "python3 -B -m atlas up", "cd ~/'My Folder/Heliopause' && python3 -B -m atlas up"),
+        ("cloneQuotedHomeDir", "", {"port": 4300, "app_dir": "~/O'Brien Labs/Heliopause"}, "python3 -B -m atlas up", "cd ~/'O'\\''Brien Labs/Heliopause' && python3 -B -m atlas up"),
         ("cloneCustomQuoted", "", {"port": 4311, "lab": "/tmp/my's lab", "app_dir": "/opt/hp"}, "python3 -B -m atlas up --port 4311 --lab '/tmp/my'\\''s lab'", "cd /opt/hp && python3 -B -m atlas up --port 4311 --lab '/tmp/my'\\''s lab'"),
         ("portZeroFallback", "4312", {"launcher": True, "port": 0}, "heliopause up --port 4312", "heliopause up --port 4312"), ("portNegFallback", "4312", {"launcher": True, "port": -1}, "heliopause up --port 4312", "heliopause up --port 4312"),
     ]
@@ -90,3 +97,38 @@ def test_shared_start_command_matches_in_helper_now_and_welcome() -> None:
     for name, _p, _d, cmd, full in cases:
         got = out["results"][name]
         assert (got["helper"]["cmd"], got["helper"]["full"], got["welcomeCmd"], got["nowChip"], got["nowCopied"]) == (cmd, full, cmd, full, full), name
+    for name, _p, data, _cmd, full in cases:
+        if data and "app_dir" in data:
+            got = out["results"][name]
+            assert got["helper"]["dir"] == data["app_dir"], name
+            if name in ("cloneDefault", "cloneSpacedAbsDir", "cloneSpacedHomeDir", "cloneQuotedHomeDir"):
+                assert got["helper"]["quotedDir"] == full.split(" && ")[0][3:], name
+                if data["app_dir"].startswith("~/"):
+                    assert got["helper"]["quotedDir"].startswith("~/"), name
+    assert out["quotedTilde"] == "~"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_screens_now_app_dir_to_start_command_ends_in_real_spaced_folder(monkeypatch, tmp_path: Path) -> None:
+    home = (tmp_path / "home").resolve()
+    app = home / "My Folder" / "Heliopause"
+    screens_file = app / "atlas" / "screens.py"
+    screens_file.parent.mkdir(parents=True)
+    lab = tmp_path / "lab"
+    init.ensure(lab)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(screens, "__file__", str(screens_file))
+
+    now_payload = screens.now(lab)
+    spec = json.dumps([["e2eSpacedHome", "", now_payload]])
+    proc = node_run(_HARNESS, str(APP_JS), str(NOW_JS), str(WELCOME_JS), spec, capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+    got = json.loads(proc.stdout)["results"]["e2eSpacedHome"]
+    expected = "cd ~/'My Folder/Heliopause' && python3 -B -m atlas up"
+    assert (got["helper"]["full"], got["nowChip"], got["nowCopied"]) == (expected, expected, expected)
+    assert now_payload["app_dir"] == "~/My Folder/Heliopause"
+
+    env = dict(os.environ, HOME=str(home))
+    sh_proc = subprocess.run(["/bin/sh", "-c", got["helper"]["prefix"] + "pwd"], env=env, capture_output=True, text=True, timeout=10)
+    assert sh_proc.returncode == 0, sh_proc.stderr
+    assert Path(sh_proc.stdout.strip()).resolve() == app
