@@ -109,13 +109,13 @@ Skip this step when step 1 found no `claude` command. Say so, and tell the human
 
 This installs from a local marketplace with auto-update off. It adds a hook that speaks only inside `~/heliopause-lab`.
 
-First run this command without `--yes`. It writes the plugin files to `~/Heliopause/marketplace`, prints the two `claude plugin` commands it will run, and changes nothing in Claude Code. In a non-interactive shell without `--yes`, it prints `atlas plugin: non-interactive terminal: re-run with --yes` and exits with status 1; that is expected before human confirmation and does not trigger the "stop on FAIL or error" rule. Show those two commands to the human.
+First run this command without `--yes`. It prints the two `claude plugin` commands it will run and changes nothing (not even `~/Heliopause/marketplace` or Claude Code). In a non-interactive shell without `--yes`, it prints `atlas plugin: non-interactive terminal: re-run with --yes` and exits with status 1; that is expected before human confirmation and does not trigger the "stop on FAIL or error" rule. Show those two commands to the human.
 
 ```bash
 cd ~/Heliopause && python3 -B -m atlas plugin install --host claude
 ```
 
-Only after the human has typed yes in this chat, for this step, run the same command again with `--yes` added. Nothing else may be added or changed between the two runs.
+Only after the human has typed yes in this chat, for this step, run the same command again with `--yes` added. Nothing else may be added or changed between the two runs. That run writes `~/Heliopause/marketplace` and installs the plugin.
 
 ```bash
 cd ~/Heliopause && python3 -B -m atlas plugin install --host claude --yes
