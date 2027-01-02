@@ -7,6 +7,7 @@
   min-width: 0;
   background: var(--paper);
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 .hp > .ptop { display: none; }
 .hp > .rail { grid-column: 1; grid-row: 1; }
@@ -137,7 +138,12 @@
   background: var(--green);
   animation: hp-breathe 2.4s ease-in-out infinite;
 }
-.hp .live.off::before { background: var(--ink-3); animation: none; }
+.hp .live.off::before {
+  background: transparent;
+  border: 1.5px solid var(--ink-3);
+  box-sizing: border-box;
+  animation: none;
+}
 @keyframes hp-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
 .hp .sec { margin-top: 32px; }
