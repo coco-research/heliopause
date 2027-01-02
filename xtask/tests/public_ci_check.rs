@@ -226,3 +226,60 @@ fn multiline_quoted_and_flow_attacks_fail_closed() {
         assert_ci(name, ci.as_bytes(), 0, "");
     }
 }
+
+#[test]
+fn value_start_quote_and_post_jobs_locks() {
+    for (name, ci, needle) in [
+        (
+            "flow-apos-sq",
+            "jobs:\n  t:\n    needs: [a 'b, \"c']\n    runs-on: private-runner\n",
+            "STOP:",
+        ),
+        (
+            "flow-apos-dq",
+            "jobs:\n  t:\n    needs: [a \"b, 'c\"]\n    runs-on: private-runner\n",
+            "STOP:",
+        ),
+        (
+            "key-apos",
+            "jobs:\n  t:\n    A 'b: \"c'\n    runs-on: private-runner\n",
+            "STOP:",
+        ),
+        (
+            "list-key-apos",
+            "jobs:\n  t:\n    steps:\n      - A 'b: \"c'\n    runs-on: private-runner\n",
+            "STOP:",
+        ),
+        (
+            "anchor-unclosed-q",
+            "jobs:\n  t:\n    name: &a \"unclosed\n    runs-on: private-runner\n",
+            "STOP:",
+        ),
+        (
+            "second-jobs",
+            "jobs:\n  a:\n    runs-on: ubuntu-latest\njobs:\n  b:\n    runs-on: ubuntu-latest\n",
+            "duplicate jobs",
+        ),
+        (
+            "on-after-jobs",
+            "jobs:\n  a:\n    runs-on: ubuntu-latest\non: push\n",
+            "unexpected on",
+        ),
+        (
+            "empty-runs-on-after-jobs",
+            "jobs:\n  runs-on:\n    runs-on: ubuntu-latest\n",
+            "unexpected runs-on",
+        ),
+    ] {
+        let tree = TempTree::with_ci(name, ci.as_bytes());
+        let out = check_path(&tree.0);
+        assert!(out.status.code().is_some_and(|c| c != 0), "{name}");
+        assert_code(name, &out, 3, needle);
+    }
+    for (name, ci) in [
+        ("json-flow-map", "on: {\"push\":{\"branches\":[\"main\"]}}\njobs:\n  t:\n    runs-on: ubuntu-latest\n"),
+        ("input-runs-on-above-jobs", "on:\n  workflow_dispatch:\n    inputs:\n      runs-on:\n        type: string\njobs:\n  t:\n    runs-on: ubuntu-latest\n"),
+    ] {
+        assert_ci(name, ci.as_bytes(), 0, "");
+    }
+}
