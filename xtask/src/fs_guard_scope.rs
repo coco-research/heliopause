@@ -107,6 +107,7 @@ pub(crate) struct ScopeNode {
     pub(crate) is_item_body: bool,
     pub(crate) is_cfg: bool,
     pub(crate) impl_target: Option<(ScopeId, Vec<Seg>, bool)>,
+    pub(crate) impl_assoc_target: Option<Vec<Seg>>,
     pub(crate) children: HashMap<Seg, ScopeId>,
     pub(crate) named: HashMap<Seg, Vec<Binding>>,
     pub(crate) assoc_types: HashMap<Seg, Vec<Binding>>,
@@ -126,6 +127,7 @@ impl ScopeGraph {
                 is_item_body: false,
                 is_cfg: false,
                 impl_target: None,
+                impl_assoc_target: None,
                 children: HashMap::new(),
                 named: HashMap::new(),
                 assoc_types: HashMap::new(),
@@ -147,6 +149,7 @@ impl ScopeGraph {
             is_item_body,
             is_cfg: false,
             impl_target: None,
+            impl_assoc_target: None,
             children: HashMap::new(),
             named: HashMap::new(),
             assoc_types: HashMap::new(),
@@ -181,7 +184,9 @@ impl ScopeGraph {
 }
 
 pub(crate) struct SourceFile {
+    #[allow(dead_code)]
     pub(crate) rel: String,
+    #[allow(dead_code)]
     pub(crate) native_rel: PathBuf,
     pub(crate) base_mod: Vec<Seg>,
     pub(crate) bytes: Vec<u8>,
@@ -382,6 +387,13 @@ impl<'a> ResolveCtx<'a> {
                                     depth: q.depth + 1,
                                 };
                                 self.resolve(next, ns_out.as_deref_mut(), visited);
+                            }
+                            if ns_out.is_none() {
+                                if let Some(prefix) = &node.impl_assoc_target {
+                                    let mut proj = prefix.clone();
+                                    proj.extend(q.segs[1..].iter().cloned());
+                                    resolve_assoc_projection(&proj, self);
+                                }
                             }
                         }
                         break;
@@ -1246,5 +1258,46 @@ mod tests {
         let mut glob_ctx = ResolveCtx::new(&graph, &glob_targets);
         resolve_path(ScopeId(0), &segs(&["write"]), false, &mut glob_ctx);
         assert!(glob_ctx.step_limit_exceeded);
+    }
+
+    #[test]
+    fn resolves_self_through_impl_assoc_target() {
+        let mut graph = ScopeGraph::new();
+        let trait_impl = graph.push_node(ScopeId(0), true, true);
+        graph.nodes[trait_impl.0].assoc_types.insert(
+            b"Handle".to_vec(),
+            vec![bind_path(
+                1,
+                ScopeId(0),
+                &["std", "fs", "File"],
+                false,
+                false,
+            )],
+        );
+        let assoc_impl = graph.push_node(ScopeId(0), true, true);
+        graph.nodes[assoc_impl.0].impl_assoc_target = Some(segs(&["Handle"]));
+        let empty = GlobTargets::new();
+
+        let mut ctx = ResolveCtx::new(&graph, &empty);
+        resolve_path(assoc_impl, &segs(&["Self", "create"]), false, &mut ctx);
+        assert!(
+            ctx.out.contains("std::fs::File::create"),
+            "got {:?}",
+            ctx.out
+        );
+
+        let mut assoc_only_ctx = ResolveCtx::new(&graph, &empty);
+        resolve_path_opts(
+            assoc_impl,
+            &segs(&["Self", "create"]),
+            false,
+            true,
+            &mut assoc_only_ctx,
+        );
+        assert!(
+            assoc_only_ctx.out.is_empty(),
+            "expected self_assoc_only to skip impl_assoc_target, got {:?}",
+            assoc_only_ctx.out
+        );
     }
 }
