@@ -254,3 +254,66 @@ pub fn hidden_behind_not_feature() {
         );
     }
 }
+
+#[test]
+fn release_clippy_catches_cfg_not_debug_assertions_writes() {
+    let ws = TempWorkspace::new("release-only");
+    ws.copy_clippy_configs();
+    ws.put(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/bad-release\"]\nresolver = \"2\"\n",
+    );
+    ws.put(
+        "crates/bad-release/Cargo.toml",
+        "[package]\nname = \"bad-release\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    ws.put(
+        "crates/bad-release/src/lib.rs",
+        "#[cfg(not(debug_assertions))]\npub fn release_only() { let _ = std::fs::write(\"a\", b\"b\"); }\n",
+    );
+
+    let (debug_ok, debug_out) = ws.clippy(&[
+        "-p",
+        "bad-release",
+        "--no-deps",
+        "--offline",
+        "--",
+        "-F",
+        "unsafe_code",
+        "-F",
+        "clippy::disallowed_methods",
+        "-F",
+        "clippy::disallowed_types",
+        "-D",
+        "warnings",
+    ]);
+    assert!(
+        debug_ok,
+        "debug clippy misses cfg(not(debug_assertions)): {debug_out}"
+    );
+
+    let (rel_ok, rel_out) = ws.clippy(&[
+        "-p",
+        "bad-release",
+        "--no-deps",
+        "--release",
+        "--offline",
+        "--",
+        "-F",
+        "unsafe_code",
+        "-F",
+        "clippy::disallowed_methods",
+        "-F",
+        "clippy::disallowed_types",
+        "-D",
+        "warnings",
+    ]);
+    assert!(
+        !rel_ok,
+        "release clippy must catch cfg(not(debug_assertions)) write"
+    );
+    assert!(
+        rel_out.contains("std::fs::write"),
+        "missing expected std::fs::write refusal in:\n{rel_out}"
+    );
+}

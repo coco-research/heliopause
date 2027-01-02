@@ -109,14 +109,17 @@ jobs:
           rustc --version
           cargo --version
           cargo fmt --all -- --check
-          # Production, build-script, proc-macro, and example targets outside
+          # Shipped targets (lib, bin, build-script, proc-macro) outside
           # heliopause-fs forbid unsafe_code and direct fs writes across
-          # default, --no-default-features, and --all-features. --no-deps keeps
+          # default, --no-default-features, and --all-features, in both debug
+          # and --release (to catch cfg(not(debug_assertions))). Examples are
+          # checked with the same lints in debug builds. --no-deps keeps
           # heliopause-fs exempt when another workspace crate depends on it.
           # Test and bench targets (never shipped) may create temp dirs and
           # symlink fixtures while still forbidding unsafe_code.
           for feat in "" "--no-default-features" "--all-features"; do
             env -u CLIPPY_CONF_DIR cargo clippy --workspace --exclude heliopause-fs --no-deps $feat --locked --offline -- -F unsafe_code -F clippy::disallowed_methods -F clippy::disallowed_types -D warnings
+            env -u CLIPPY_CONF_DIR cargo clippy --workspace --exclude heliopause-fs --no-deps --release $feat --locked --offline -- -F unsafe_code -F clippy::disallowed_methods -F clippy::disallowed_types -D warnings
             env -u CLIPPY_CONF_DIR cargo clippy --workspace --exclude heliopause-fs --no-deps --examples $feat --locked --offline -- -F unsafe_code -F clippy::disallowed_methods -F clippy::disallowed_types -D warnings
             env -u CLIPPY_CONF_DIR cargo clippy --workspace --exclude heliopause-fs --no-deps --all-targets $feat --locked --offline -- -F unsafe_code -A clippy::disallowed_methods -A clippy::disallowed_types -D warnings
             env -u CLIPPY_CONF_DIR cargo clippy -p heliopause-fs --no-deps --all-targets $feat --locked --offline -- -D warnings
