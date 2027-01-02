@@ -11,7 +11,9 @@ python3 -m pip install -e ".[dev]"
 python3 -m pytest tests -q
 ```
 
-All tests must run against temporary folders (`tmp_path`) and never touch a real home folder, `~/.atlas`, `~/atlas-lab`, or port `4300`.
+All tests must run against temporary folders (`tmp_path`) and never touch a real home folder, `~/.heliopause`, `~/heliopause-lab`, `~/.atlas`, `~/atlas-lab`, or port `4300`.
+
+`pytest` is the only configured dev dependency; no external linter or type-checker is configured. Optionally run `python3 -m compileall -q atlas tests` and `shellcheck -S warning install.sh scripts/*.sh` locally.
 
 ## Pull requests
 
