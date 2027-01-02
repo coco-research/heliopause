@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from atlas import init, screens
 from node_run import node_run
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,3 +106,29 @@ def test_shared_start_command_matches_in_helper_now_and_welcome() -> None:
                 if data["app_dir"].startswith("~/"):
                     assert got["helper"]["quotedDir"].startswith("~/"), name
     assert out["quotedTilde"] == "~"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_screens_now_app_dir_to_start_command_ends_in_real_spaced_folder(monkeypatch, tmp_path: Path) -> None:
+    home = (tmp_path / "home").resolve()
+    app = home / "My Folder" / "Heliopause"
+    screens_file = app / "atlas" / "screens.py"
+    screens_file.parent.mkdir(parents=True)
+    lab = tmp_path / "lab"
+    init.ensure(lab)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(screens, "__file__", str(screens_file))
+
+    now_payload = screens.now(lab)
+    spec = json.dumps([["e2eSpacedHome", "", now_payload]])
+    proc = node_run(_HARNESS, str(APP_JS), str(NOW_JS), str(WELCOME_JS), spec, capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+    got = json.loads(proc.stdout)["results"]["e2eSpacedHome"]
+    expected = "cd ~/'My Folder/Heliopause' && python3 -B -m atlas up"
+    assert (got["helper"]["full"], got["nowChip"], got["nowCopied"]) == (expected, expected, expected)
+    assert now_payload["app_dir"] == "~/My Folder/Heliopause"
+
+    env = dict(os.environ, HOME=str(home))
+    sh_proc = subprocess.run(["/bin/sh", "-c", got["helper"]["prefix"] + "pwd"], env=env, capture_output=True, text=True, timeout=10)
+    assert sh_proc.returncode == 0, sh_proc.stderr
+    assert Path(sh_proc.stdout.strip()).resolve() == app
