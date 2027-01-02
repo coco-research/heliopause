@@ -64,3 +64,34 @@ def test_docs_say_the_scan_never_opens_a_chat() -> None:
         text = path.read_text(encoding="utf-8")
         assert "chat-title" not in text, path.name
     assert "it never opens a chat" in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_docs_use_heliopause_paths_and_current_views() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    install = (ROOT / "INSTALL.md").read_text(encoding="utf-8")
+    contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+
+    # (a) Default paths are ~/heliopause-lab and ~/.heliopause; legacy names appear
+    # only on explicit legacy-migration or uninstall compatibility lines.
+    legacy_markers = ("existing installs", "heliopause migrate", "legacy")
+    for name, text in (("README.md", readme), ("INSTALL.md", install)):
+        assert "~/heliopause-lab" in text, name
+        assert "~/.heliopause" in text, name
+        unexpected = [
+            f"{name}:{n}: {line.strip()}"
+            for n, line in enumerate(text.splitlines(), 1)
+            if ("~/atlas-lab" in line or "~/.atlas" in line)
+            and not any(marker in line.lower() for marker in legacy_markers)
+        ]
+        assert unexpected == [], unexpected
+
+    # (b) README.md matches the views in atlas/static/app.html.
+    for view in ("**Now:**", "**Messages:**", "**Today:**", "**Repos:**", "**A sample company**"):
+        assert view in readme, view
+    assert "a map of your agents" not in readme.lower()
+    assert "- **Agents:**" not in readme
+    assert "- **Work:**" not in readme
+
+    # (c) CONTRIBUTING.md names the current config and lab folders.
+    assert "~/.heliopause" in contributing
+    assert "~/heliopause-lab" in contributing
