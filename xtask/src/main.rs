@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Workspace maintenance commands for Heliopause (`xtask`).
 //!
-//! Each subcommand lives in its own module so follow-up waves add commands
-//! beside existing shell scripts until the shell copies are retired in `R7a`.
+//! Each subcommand lives in its own module beside the existing scripts until
+//! the Rust rewrite reaches full parity and the legacy scripts are retired.
+
+#[allow(dead_code)]
+pub(crate) mod fs_guard_toml;
 
 use std::env;
 use std::ffi::OsString;
