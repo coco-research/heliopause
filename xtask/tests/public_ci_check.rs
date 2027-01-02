@@ -62,6 +62,9 @@ fn text(bytes: &[u8]) -> String {
 fn assert_code(label: &str, out: &Output, expected: i32, needle: &str) {
     let err = text(&out.stderr);
     assert_eq!(out.status.code(), Some(expected), "{label}: {err}");
+    if expected != 0 {
+        assert!(!err.is_empty(), "{label}: expected error output");
+    }
     assert!(err.contains(needle), "{label}: {err}");
 }
 
@@ -191,4 +194,35 @@ fn symlinks_and_include_matrix_guards() {
     assert_ci("comment-after-dash", cmt.as_bytes(), 3, "STOP:");
     assert_ci("include-only-ok", inc_ok.as_bytes(), 0, "");
     assert_ci("include-only-missing-os", inc_miss.as_bytes(), 3, "STOP:");
+}
+
+#[test]
+fn multiline_quoted_and_flow_attacks_fail_closed() {
+    for (name, ci) in [
+        ("dq-col0", "jobs:\n  t:\n    name: \"abc\nx: y\n    \"\n    runs-on: private-runner\n"),
+        ("dq-col1", "jobs:\n  t:\n    name: \"abc\n x: y\n    \"\n    runs-on: private-runner\n"),
+        ("sq-col0", "jobs:\n  t:\n    name: 'abc\nx: y\n    '\n    runs-on: private-runner\n"),
+        ("flow-map", "jobs:\n  t:\n    env: {\nA: 1\n}\n    runs-on: private-runner\n"),
+        ("flow-list", "jobs:\n  t:\n    args: [\nfoo\n]\n    runs-on: private-runner\n"),
+        ("quote-on", "jobs:\n  t:\n    name: \"a\non: push\n\"\n    runs-on: private-runner\n"),
+        ("quote-next-runs-on", "name: \"a\nb\"\nruns-on: private-runner\n"),
+        ("quote-hides-job2", "jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - name: \"x\ny: z\n\"\n  b:\n    runs-on: private-runner\n"),
+        ("quote-hides-include", "jobs:\n  t:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n        note: \"a\nb\"\n        include:\n          - os: private-runner\n"),
+        ("quoted-key-2lines", "jobs:\n  t:\n    \"a\nb\": c\n    runs-on: private-runner\n"),
+        ("fake-block-in-quote", "jobs:\n  t:\n    name: \"|\n  x: y\n\"\n    runs-on: private-runner\n"),
+        ("anchor-block", "A: &a |\n  x: y\n  runs-on: private-runner\n"),
+        ("top-runs-on", "on: push\nruns-on: private-runner\njobs:\n  t:\n    runs-on: ubuntu-latest\n"),
+        ("top-matrix-os", "on: push\nruns-on: ${{ matrix.os }}\njobs:\n  t:\n    runs-on: ubuntu-latest\n"),
+    ] {
+        assert_ci(name, ci.as_bytes(), 3, "STOP:");
+    }
+    for (name, ci) in [
+        ("closed-brackets", "jobs:\n  t:\n    runs-on: ubuntu-latest\n    env:\n      V: \"[ \\\"a]\\\", 'b' ]\"\n    args: [ \"a]\", 'b' ]\n"),
+        ("plain-apostrophe", "jobs:\n  t:\n    name: it's fine\n    runs-on: ubuntu-latest\n"),
+        ("block-unclosed-quote", "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          echo \"unclosed\n"),
+        ("comment-quote", "# don't break\njobs:\n  t:\n    runs-on: ubuntu-latest # don't break\n"),
+        ("list-block-scalar", "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - |\n          echo \"unclosed\n"),
+    ] {
+        assert_ci(name, ci.as_bytes(), 0, "");
+    }
 }

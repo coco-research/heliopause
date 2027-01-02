@@ -498,6 +498,7 @@ fn check_workflow_line(
         *state = WorkflowState::default();
         return Ok(());
     }
+    check_single_line_balanced(rest, display_path)?;
     if (state.jobs_active || state.strategy_indent.is_some())
         && strip_list_marker(rest).0.starts_with(['[', '{'])
     {
@@ -526,13 +527,20 @@ fn check_workflow_line(
             && !stripped_value(rest).is_empty()
         {
             state.invalid_matrix = true;
+        } else if is_list && is_block_scalar_header(stripped_value(after_dash)) {
+            state.block_scalar_parent_indent = Some(indent);
         }
         return Ok(());
     };
     state.update_scope(&parsed, display_path)?;
 
     let value = stripped_value(parsed.value);
-    if is_checked_keyword(parsed.key) && value.starts_with(['&', '*', '!']) {
+    let anchor_block = value.starts_with(['&', '*', '!'])
+        && value
+            .split_whitespace()
+            .last()
+            .is_some_and(is_block_scalar_header);
+    if (is_checked_keyword(parsed.key) && value.starts_with(['&', '*', '!'])) || anchor_block {
         return Err(stop("unsupported YAML node property", display_path));
     }
     let is_direct_job_prop = state.jobs_active
@@ -544,7 +552,9 @@ fn check_workflow_line(
         && !parsed.has_list_marker
         && state.matrix_key_indent == Some(parsed.indent))
         || (state.include_indent.is_some() && state.include_item_indent == Some(parsed.key_indent));
-    let is_runs_on = if is_direct_job_prop && parsed.key.eq_ignore_ascii_case("runs-on") {
+    let is_runs_on = if parsed.key.eq_ignore_ascii_case("runs-on")
+        && (is_direct_job_prop || !value.is_empty())
+    {
         true
     } else if is_matrix_os && parsed.key.eq_ignore_ascii_case("os") {
         false
@@ -590,6 +600,9 @@ fn check_workflow_line(
     }
 
     if is_runs_on && saw_matrix_os {
+        if state.job_name.is_none() {
+            return Err(bad_runner("${{ matrix.os }}", display_path));
+        }
         state.uses_matrix_os = true;
     } else if !is_runs_on && state.include_indent.is_some() {
         state.include_item_has_os = true;
@@ -602,6 +615,68 @@ fn check_workflow_line(
     }
     state.pending_runner_indent = Some(parsed.key_indent);
 
+    Ok(())
+}
+
+fn check_single_line_balanced(rest: &str, display_path: &str) -> Result<(), String> {
+    let (body, _) = strip_list_marker(rest);
+    let bytes = body.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut brackets: Vec<u8> = Vec::new();
+    let mut can_open_quote = true;
+    let mut idx = 0;
+
+    while idx < bytes.len() {
+        let b = bytes[idx];
+        match quote {
+            Some(b'"') if b == b'\\' => {
+                idx += 2;
+                continue;
+            }
+            Some(b'"') if b == b'"' => {
+                quote = None;
+                can_open_quote = false;
+            }
+            Some(b'\'') if b == b'\'' => {
+                if bytes.get(idx + 1) == Some(&b'\'') {
+                    idx += 2;
+                    continue;
+                }
+                quote = None;
+                can_open_quote = false;
+            }
+            Some(_) => {}
+            None => match b {
+                b'#' if idx == 0 || matches!(bytes[idx - 1], b' ' | b'\t') => break,
+                b'"' | b'\'' if can_open_quote => quote = Some(b),
+                b'[' | b'{' => {
+                    brackets.push(b);
+                    can_open_quote = true;
+                }
+                b']' | b'}' => {
+                    let expected = if b == b']' { b'[' } else { b'{' };
+                    if brackets.pop() != Some(expected) {
+                        return Err(stop(
+                            "unsupported multiline quoted or flow value",
+                            display_path,
+                        ));
+                    }
+                    can_open_quote = false;
+                }
+                b' ' | b'\t' | b',' | b':' => can_open_quote = true,
+                b'-' if idx == 0 => can_open_quote = true,
+                _ => can_open_quote = false,
+            },
+        }
+        idx += 1;
+    }
+
+    if quote.is_some() || !brackets.is_empty() {
+        return Err(stop(
+            "unsupported multiline quoted or flow value",
+            display_path,
+        ));
+    }
     Ok(())
 }
 
