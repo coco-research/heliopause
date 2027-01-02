@@ -29,12 +29,24 @@ fi
 # ponytail: line-based, not a YAML parser; block lists and group: runners are refused rather than understood.
 for workflow in "$tree/.github/workflows"/*.yml "$tree/.github/workflows"/*.yaml; do
     [ -f "$workflow" ] || continue
-    if ! stop=$(awk '
-        BEGIN { sq = sprintf("%c", 39) }
+    if ! stop=$(LC_ALL=C awk '
+        BEGIN { sq = sprintf("%c", 39); q = "[\"" sq "]" }
         {
             line = $0
             sub(/^[ \t]+/, "", line)
             sub(/^-[ \t]+/, "", line)
+            low = tolower(line)
+            if (low ~ /^\?([ \t\r]|$)/ ||
+                low ~ /^[!&][^ \t]+[ \t]+.*:/ ||
+                low ~ /^\*[^ \t]+[ \t]*:/ ||
+                low ~ /^<<[ \t]*:/ ||
+                line ~ /^"[^"\\]*\\.([^"\\]|\\.)*"[ \t]*:/ ||
+                (low ~ /^runs-on[ \t]*:/ && line !~ /^runs-on:/) ||
+                low ~ ("^" q "(runs-on|os)" q "[ \\t]*:") ||
+                (low ~ /^os[ \t]*:/ && line !~ /^os:/)) {
+                print "STOP: unsupported quoted, uppercase, or explicit runner key (" FILENAME ")"
+                exit 3
+            }
             if (line ~ /^runs-on:/) {
                 kind = "runs-on"
                 value = substr(line, 9)

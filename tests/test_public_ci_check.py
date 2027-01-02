@@ -252,3 +252,88 @@ def test_repo_ci_has_cached_e2e_job_and_pinned_shas() -> None:
     assert "python -m playwright install --with-deps chromium" in e2e
     assert "cache-hit == 'true'" in e2e
     assert "cache-hit != 'true'" in e2e
+
+
+@pytest.mark.parametrize(
+    "ci",
+    [
+        'jobs:\n  t:\n    "runs-on": private-runner\n',
+        "jobs:\n  t:\n    'runs-on': private-runner\n",
+        'jobs:\n  t:\n    "runs\\u002don": private-runner\n',
+        'jobs:\n  t:\n    "foo\\"runs-on": private-runner\n',
+        "jobs:\n  t:\n    ? runs-on\n    : private-runner\n",
+        "jobs:\n  t:\n    ?\n      runs-on\n      : private-runner\n",
+        'jobs:\n  t:\n    ? "runs-on"\n    : private-runner\n',
+        "jobs:\n  t:\n    ? os\n    : [private-runner]\n",
+        'jobs:\n  t:\n    "os": [private-runner]\n',
+        "jobs:\n  t:\n    'os': [private-runner]\n",
+        'jobs:\n  t:\n    "OS": [private-runner]\n',
+        "jobs:\n  t:\n    Runs-On: private-runner\n",
+        "jobs:\n  t:\n    OS: [private-runner]\n",
+        "jobs:\n  t:\n    Os : [private-runner]\n",
+        "jobs:\n  t:\n    runs-on : private-runner\n",
+        "jobs:\n  t:\n    os : [private-runner]\n",
+        "jobs:\n  t:\n    ? runs-on: private-runner\n",
+        'jobs:\n  t:\n    - "runs-on": private-runner\n',
+        'jobs:\n  t:\n    !!str "runs-on": private-runner\n',
+        "jobs:\n  t:\n    &a runs-on: private-runner\n",
+        "jobs:\n  t:\n    *key : private-runner\n",
+        "jobs:\n  t:\n    *key: private-runner\n",
+        "jobs:\n  t:\n    <<: *alias\n",
+    ],
+)
+def test_quoted_explicit_or_noncanonical_runner_key_stops(tmp_path: Path, ci: str) -> None:
+    tree = make_tree(tmp_path, ci=ci)
+    result = run(str(tree))
+    assert result.returncode == 3
+    assert "unsupported" in result.stderr
+
+
+def test_backslash_value_passes(tmp_path: Path) -> None:
+    ci = (
+        "jobs:\n"
+        "  t:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    env:\n"
+        '      "PATH_NOTE": "a\\\\b"\n'
+        "    steps:\n"
+        "      - run: |\n"
+        "          ! grep -q 'warning:' build.log\n"
+    )
+    tree = make_tree(tmp_path, ci=ci)
+    result = run(str(tree))
+    assert result.returncode == 0
+    assert "hosted runners only" in result.stdout
+
+
+def test_plain_list_item_os_passes(tmp_path: Path) -> None:
+    ci = (
+        "jobs:\n"
+        "  t:\n"
+        "    runs-on: ${{ matrix.os }}\n"
+        "    strategy:\n"
+        "      matrix:\n"
+        "        os: [ubuntu-24.04, macos-15]\n"
+        "        notes:\n"
+        "          - os\n"
+    )
+    tree = make_tree(tmp_path, ci=ci)
+    result = run(str(tree))
+    assert result.returncode == 0
+    assert "hosted runners only" in result.stdout
+
+
+def test_invalid_utf8_with_quoted_runs_on_stops(tmp_path: Path) -> None:
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "ci.yml").write_bytes(b'jobs:\n  t:\n    \xff\xfe\n    "runs-on": private\n')
+    result = run(str(tmp_path))
+    assert result.returncode == 3
+    assert "unsupported" in result.stderr
+
+
+def test_missing_folder_returns_usage(tmp_path: Path) -> None:
+    missing = tmp_path / "does-not-exist"
+    result = run(str(missing))
+    assert result.returncode == 2
+    assert "usage: public-ci-check.sh <tree>" in result.stderr
