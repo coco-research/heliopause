@@ -666,12 +666,15 @@ def _tighten_dir_fd(dfd: int, name: str, dir_mode: int, file_mode: int) -> int:
 def tighten_lab(
     root: Path,
     root_files: tuple[str, ...],
-    dir_modes: tuple[tuple[str, int], ...],
+    dir_file_modes: tuple[tuple[str, int], ...],
     *,
     projects_dir: str = "projects",
     project_file: str = "START-HERE.md",
 ) -> int:
-    """Tighten owner-only modes on Heliopause-created lab paths without following symlinks or hard links."""
+    """Tighten owner-only modes on Heliopause-created lab paths without following symlinks or hard links.
+
+    Folders are always set to 0o700; each (folder, mode) pair in dir_file_modes gives the mode for its files.
+    """
     root_fd = _open_real_dir_fd(None, real_root(root))
     if root_fd is None:
         return 0
@@ -679,7 +682,7 @@ def tighten_lab(
     try:
         for name in root_files:
             changed += int(_tighten_file_fd(root_fd, name, 0o600))
-        for name, file_mode in dir_modes:
+        for name, file_mode in dir_file_modes:
             changed += _tighten_dir_fd(root_fd, name, 0o700, file_mode)
         pfd = _open_real_dir_fd(root_fd, projects_dir)
         if pfd is not None:

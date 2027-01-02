@@ -1,6 +1,7 @@
 """labfs: strict reads and writes under one root."""
 
 import errno
+import inspect
 import os
 import stat
 import zipfile
@@ -395,3 +396,29 @@ def test_remove_tree_refuses_non_staging_names(root, bad_name):
     with pytest.raises(labfs.Refused):
         labfs.remove_tree(root, bad_name)
     assert marker.read_bytes() == b"untouched"
+
+
+def test_tighten_lab_uses_dir_file_modes_for_files_and_0700_for_dirs(root):
+    notes = root / "notes"
+    notes.mkdir()
+    notes.chmod(0o755)
+    note = notes / "a.md"
+    note.write_bytes(b"hi")
+    note.chmod(0o644)
+
+    scripts = root / "bin"
+    scripts.mkdir()
+    scripts.chmod(0o755)
+    script = scripts / "run"
+    script.write_bytes(b"#!/bin/sh\n")
+    script.chmod(0o644)
+
+    assert labfs.tighten_lab(root, (), dir_file_modes=(("notes", 0o600), ("bin", 0o700))) > 0
+    assert stat.S_IMODE(notes.lstat().st_mode) == 0o700
+    assert stat.S_IMODE(note.lstat().st_mode) == 0o600
+    assert stat.S_IMODE(scripts.lstat().st_mode) == 0o700
+    assert stat.S_IMODE(script.lstat().st_mode) == 0o700
+
+    params = inspect.signature(labfs.tighten_lab).parameters
+    assert "dir_file_modes" in params
+    assert "dir_modes" not in params
