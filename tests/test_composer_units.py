@@ -119,6 +119,14 @@ async function testStatus(status, errorBody) {
   var s403Orig = await testStatus(403, { error: "origin" });
   var s400 = await testStatus(400, { error: "role has no nodes" });
 
+  var deliveredHost = new Node("div");
+  sb.HP.composer.mount(deliveredHost, {
+    api: capturedApi,
+    rolesState: { nodes: [{ id: "b", label: "Builder", role: "factory" }] },
+    delivered: { res: { id: "msg-delivered-1", ms: 42 }, target: { first: "Builder" }, totalMsgs: 3 }
+  });
+  var deliveredOk = walk(deliveredHost, []).find(function (n) { return n.className && n.className.indexOf("result ok") >= 0; });
+
   process.stdout.write(JSON.stringify({
     zeroNodes: zeroNodes,
     zeroOptionsCount: zeroSel.children.length,
@@ -129,6 +137,7 @@ async function testStatus(status, errorBody) {
     s403Len: s403Len,
     s403Orig: s403Orig,
     s400: s400,
+    deliveredText: deliveredOk ? deliveredOk.textContent : "",
     fmt: [sb.HP.fmtMs(0), sb.HP.fmtMs(99), sb.HP.fmtMs(100), sb.HP.fmtMs(1500)]
   }));
 })();
@@ -215,6 +224,12 @@ def test_composer_error_reasons_and_zero_node_fallback() -> None:
 
     assert out["s400"]["hasReload"] is False
     assert "role has no nodes" in out["s400"]["text"]
+
+    assert "Delivered" in out["deliveredText"]
+    assert "Builder" in out["deliveredText"]
+    assert "42 ms" in out["deliveredText"]
+    assert "msg-delivered-1" in out["deliveredText"]
+    assert "3 messages today" in out["deliveredText"]
 
     assert out["fmt"] == ["0 ms", "99 ms", "0.1 s", "1.5 s"]
 

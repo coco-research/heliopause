@@ -478,3 +478,169 @@ def test_screens_now_and_live_server_expose_non_default_port_and_lab(tmp_path: P
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _raw_get_now(port: int, host_header: str) -> tuple[int, bytes]:
+    import http.client
+
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+    try:
+        conn.putrequest("GET", "/api/now", skip_host=True)
+        conn.putheader("Host", host_header)
+        conn.endheaders()
+        resp = conn.getresponse()
+        return resp.status, resp.read()
+    finally:
+        conn.close()
+
+
+def _wait_now_json(port: int, deadline_s: float = 12.0) -> dict:
+    import time
+
+    deadline = time.monotonic() + deadline_s
+    while time.monotonic() < deadline:
+        try:
+            code, raw = _raw_get_now(port, f"127.0.0.1:{port}")
+            if code == 200:
+                return json.loads(raw.decode("utf-8"))
+        except Exception:
+            pass
+        time.sleep(0.1)
+    raise AssertionError(f"server on 127.0.0.1:{port} did not answer 200 on /api/now")
+
+
+def _clean_env(tmp_path: Path, home: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
+    import os
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ATLAS_", "HELIOPAUSE_"))}
+    env.update(
+        HOME=str(home),
+        TMPDIR=str(tmp_path),
+        PYTHONPATH=str(ROOT),
+        PYTHONDONTWRITEBYTECODE="1",
+        NO_PROXY="127.0.0.1,localhost",
+        no_proxy="127.0.0.1,localhost",
+    )
+    if extra:
+        env.update(extra)
+    return env
+
+
+def test_api_now_omits_lab_for_default_lab(tmp_path: Path) -> None:
+    from atlas import init
+
+    home = tmp_path / "home"
+    home.mkdir()
+    init.ensure(home / "heliopause-lab")
+    port = _free_port()
+    proc = subprocess.Popen(
+        [sys.executable, "-B", "-m", "heliopause", "up", "--port", str(port)],
+        cwd=ROOT,
+        env=_clean_env(tmp_path, home),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        body = _wait_now_json(port)
+        assert body.get("port") == port
+        assert body.get("mode") == "own"
+        assert "lab" not in body
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def test_api_now_omits_lab_in_sample_and_demo_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from atlas import __main__ as atlas_main, init, lifecycle
+
+    home = tmp_path / "home"
+    home.mkdir()
+    custom_lab = tmp_path / "non-default-lab"
+    init.ensure(custom_lab)
+
+    # Sample mode (heliopause up --demo) omits lab even when HELIOPAUSE_LAB is set in the environment.
+    sample_port = _free_port()
+    sample_proc = subprocess.Popen(
+        [sys.executable, "-B", "-m", "heliopause", "up", "--demo", "--port", str(sample_port)],
+        cwd=ROOT,
+        env=_clean_env(tmp_path, home, {"HELIOPAUSE_LAB": str(custom_lab)}),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        sample_body = _wait_now_json(sample_port)
+        assert sample_body.get("mode") == "sample"
+        assert "lab" not in sample_body
+    finally:
+        sample_proc.terminate()
+        sample_proc.wait(timeout=10)
+
+    # Demo mode (python -m atlas --demo) omits lab even with ATLAS_LAB / HELIOPAUSE_LAB pointing to a custom lab.
+    demo_port = _free_port()
+    demo_proc = subprocess.Popen(
+        [sys.executable, "-B", "-m", "atlas", "--demo", "--no-ring", "--root", str(custom_lab), "--port", str(demo_port)],
+        cwd=ROOT,
+        env=_clean_env(tmp_path, home, {"ATLAS_LAB": str(custom_lab), "HELIOPAUSE_LAB": str(custom_lab)}),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        demo_body = _wait_now_json(demo_port)
+        assert demo_body.get("mode") == "own"
+        assert "lab" not in demo_body
+    finally:
+        demo_proc.terminate()
+        demo_proc.wait(timeout=10)
+
+    # Pin each branch of _non_default_lab independently: sample_dir alone, demo alone, default lab, and custom lab.
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("HELIOPAUSE_LAB", str(custom_lab))
+    monkeypatch.setattr(lifecycle, "get_orig_exec", lambda: None)
+    assert atlas_main._non_default_lab(SimpleNamespace(sample_dir=custom_lab, demo=False), custom_lab) is None
+    assert atlas_main._non_default_lab(SimpleNamespace(sample_dir=None, demo=True), custom_lab) is None
+    assert atlas_main._non_default_lab(SimpleNamespace(sample_dir=None, demo=False), home / "heliopause-lab") is None
+    assert atlas_main._non_default_lab(SimpleNamespace(sample_dir=None, demo=False), custom_lab) == str(custom_lab)
+
+
+def test_api_now_refuses_non_loopback_host_header(tmp_path: Path) -> None:
+    from atlas import init
+
+    home = tmp_path / "home"
+    home.mkdir()
+    custom_lab = tmp_path / "custom-lab"
+    init.ensure(custom_lab)
+    port = _free_port()
+    proc = subprocess.Popen(
+        [sys.executable, "-B", "-m", "heliopause", "up", "--port", str(port), "--lab", str(custom_lab)],
+        cwd=ROOT,
+        env=_clean_env(tmp_path, home),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        body = _wait_now_json(port)
+        assert body.get("lab") == str(custom_lab)
+
+        code_lh, raw_lh = _raw_get_now(port, f"localhost:{port}")
+        assert code_lh == 200 and json.loads(raw_lh.decode("utf-8")).get("lab") == str(custom_lab)
+
+        for bad_host in (f"evil.example:{port}", f"127.0.0.1.evil.example:{port}", f"127.0.0.1:{port + 1}"):
+            code, raw = _raw_get_now(port, bad_host)
+            assert code == 403, f"expected 403 for Host={bad_host!r}, got {code}"
+            assert raw == b"", f"expected empty body for Host={bad_host!r}, got {raw!r}"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
