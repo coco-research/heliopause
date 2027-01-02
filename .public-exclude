@@ -37,3 +37,11 @@ scripts/public-ci-check.sh
 scripts/release-zip.sh
 scripts/stranger-test.sh
 .public-exclude
+# Release zips ship the Python runtime only; Rust workspace files stay out.
+Cargo.toml
+Cargo.lock
+crates/
+xtask/
+.cargo/
+rust-toolchain
+rust-toolchain.toml

@@ -31,6 +31,9 @@ _PRE_PUBLISH_FORBIDDEN = (
     "releases/tag/v1.0.0",
     "releases/download/v1.0.0",
     "Verified: heliopause-v1.0.0",
+    "releases/tag/v1.0.1",
+    "releases/download/v1.0.1",
+    "Verified: heliopause-v1.0.1",
 )
 # Longer suffixes first so .zip.sha256 is not read as .zip.
 _SUFFIXES = (".zip.sha256", ".manifest.sig", ".zip", ".manifest")

@@ -41,12 +41,16 @@ Ask the human which option they want. Use option 1 whenever the human says the m
 
 ### Option 1: Download the release (use this on managed or work machines)
 
-Status: release zips for this version are not published on GitHub Releases yet. If this is a managed or work machine that requires a release zip instead of git clone, stop here and wait for the published release.
+Open <https://github.com/coco-research/heliopause/releases>.
+
+- If `v1.0.1` is listed with its four files (`heliopause-v1.0.1.zip`, `heliopause-v1.0.1.zip.sha256`, `heliopause-v1.0.1.manifest`, and `heliopause-v1.0.1.manifest.sig`), download all four into one folder and run the check from `SECURITY.md` in that folder.
+- Only after it prints the `Verified: ...` line, unzip `heliopause-v1.0.1.zip` into the home folder (`unzip heliopause-v1.0.1.zip -d ~`). That unpacks `~/heliopause-v1.0.1/` (holding `atlas/`). Use `~/heliopause-v1.0.1` in place of `~/Heliopause` in every later step and when uninstalling.
+- If `v1.0.1` is not listed with all four files yet, stop here and wait for the published release.
 
 ### Option 2: Clone (personal machines)
 
 ```bash
-git clone --branch v1.0.0 --depth 1 https://github.com/coco-research/heliopause ~/Heliopause
+git clone --branch v1.0.1 --depth 1 https://github.com/coco-research/heliopause ~/Heliopause
 ```
 
 The repository is public. There is no sign-in and no token.
@@ -166,7 +170,7 @@ Tell the human both commands finished, and that the folder stays until they dele
 
 ## 10. Updating later
 
-Option 1 (release download): available once release zips are published on GitHub Releases.
+Option 1 (release download): open <https://github.com/coco-research/heliopause/releases>. If the new version is listed with its four files, download them, run the check from `SECURITY.md` in that folder, and only after the `Verified: ...` line unzip into `~` (unpacking `~/heliopause-<tag>/`). If it is not listed yet, stop and wait.
 
 Option 2 (clone):
 

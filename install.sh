@@ -3,7 +3,7 @@
 # POSIX sh only. No sudo, no shell rc edits, no curl/zip, no telemetry.
 set -eu
 
-VERSION=v1.0.0
+VERSION=v1.0.1
 
 PREFIX="${HELIOPAUSE_PREFIX:-$HOME/.local/share/heliopause}"
 BIN="${HELIOPAUSE_BIN:-$HOME/.local/bin}"

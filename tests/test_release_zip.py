@@ -119,6 +119,21 @@ def test_public_tree_drops_private_workflows() -> None:
     assert ".github" in drops
 
 
+def test_public_tree_drops_rust_workspace() -> None:
+    # Release zips ship the Python runtime only; nothing in atlas/ calls Rust.
+    drops, _ = _exclude((ROOT / ".public-exclude").read_text(encoding="utf-8"))
+    for entry in (
+        "Cargo.toml",
+        "Cargo.lock",
+        "crates",
+        "xtask",
+        ".cargo",
+        "rust-toolchain",
+        "rust-toolchain.toml",
+    ):
+        assert entry in drops, f"{entry} must be excluded from release zips"
+
+
 def test_public_tree_ships_connect() -> None:
     # connect.py ships from 0.7.3: plugin install --host cursor uses it behind a yes-gate, and plugin uninstall --host cursor undoes it.
     drops, _ = _exclude((ROOT / ".public-exclude").read_text(encoding="utf-8"))
@@ -311,6 +326,16 @@ def _release_zip_body(tmp_path: Path, key: Path, agent: dict[str, str]) -> None:
     # No empty folder ships, so an excluded vendor/ leaves no entry behind.
     assert not any(path.is_dir() and not any(path.iterdir()) for path in tree.rglob("*"))
     assert "vendor" not in paths
+    # Release zip holds no Rust source, Cargo, or rust-toolchain files, and INSTALL.md names no cargo command.
+    assert not any(item.endswith(".rs") for item in paths)
+    assert not any("cargo" in part.lower() for item in paths for part in item.split("/"))
+    assert not any(part.lower().startswith("rust-toolchain") for item in paths for part in item.split("/"))
+    assert not any(
+        item == entry or item.startswith(entry + "/")
+        for entry in ("crates", "xtask", ".cargo")
+        for item in paths
+    )
+    assert "cargo" not in (tree / "INSTALL.md").read_text(encoding="utf-8").lower()
 
     home = tmp_path / "home"
     home.mkdir()

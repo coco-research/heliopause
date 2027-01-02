@@ -28,7 +28,7 @@ On a managed computer? Check its rules before you install, and read INSTALL.md f
 Paste this into Claude Code, Codex, or any coding agent:
 
 ```text
-Install Heliopause v1.0.0 from https://github.com/coco-research/heliopause by following its INSTALL.md at the v1.0.0 tag.
+Install Heliopause v1.0.1 from https://github.com/coco-research/heliopause by following its INSTALL.md at the v1.0.1 tag.
 ```
 
 [INSTALL.md](INSTALL.md) tells your agent to show you each step and wait for your yes before it changes anything outside `~/heliopause-lab`.
@@ -59,7 +59,7 @@ Heliopause by Coco Research gives your AI tools a Lead and roles, like a small c
 Runs on macOS and Linux with `git` and `python3` 3.9 or newer. On a fresh Mac without Xcode Command Line Tools, macOS ships stub shims that fail; run `xcode-select --install`, wait for it to finish, then run the command again. The optional plugin step also needs the Claude Code `claude` command on your PATH.
 
 ```bash
-git clone --branch v1.0.0 --depth 1 https://github.com/coco-research/heliopause ~/Heliopause
+git clone --branch v1.0.1 --depth 1 https://github.com/coco-research/heliopause ~/Heliopause
 cd ~/Heliopause
 python3 -B -m atlas adopt --scan
 python3 -B -m atlas adopt --apply --lead-name Ada
@@ -77,7 +77,7 @@ python3 -B -m atlas doctor
 
 `hooks: not connected` and `memory: not included in this build` are expected in this version. The plugin carries the hook.
 
-On a managed computer, read option 1 in [INSTALL.md](INSTALL.md) first (release zips for this version are not published on GitHub Releases yet).
+On a managed computer, read option 1 in [INSTALL.md](INSTALL.md) first: open <https://github.com/coco-research/heliopause/releases>, and if `v1.0.1` is listed with its four files, verify them with `SECURITY.md` before unzipping into `~/heliopause-v1.0.1/`; if not listed yet, stop and wait.
 
 ## What it reads and writes
 
