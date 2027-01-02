@@ -122,6 +122,7 @@ jobs:
             env -u CLIPPY_CONF_DIR cargo clippy -p heliopause-fs --no-deps --all-targets $feat --locked --offline -- -D warnings
           done
           cargo test --workspace --locked --offline
+          cargo run --locked --offline --package xtask -- fs-guard .
 
 # ponytail: ceiling = ubuntu-24.04 and macos-15 only, so no Intel mac and no
 # Windows leg is covered; upgrade path = add windows-latest or macos-13 to the

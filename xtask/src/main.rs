@@ -4,6 +4,8 @@
 //! Each subcommand lives in its own module so follow-up waves add commands
 //! beside existing shell scripts until the shell copies are retired in `R7a`.
 
+mod fs_guard;
+
 use std::env;
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -11,6 +13,9 @@ use std::process::ExitCode;
 
 const HELP_TEXT: &str = "\
 usage: cargo xtask <command> [args...]
+
+commands:
+  fs-guard <tree>    Verify Clippy fs-guard configs and allowed crates via cargo tree.
 
 options:
   -h, --help    Show this help text.
@@ -28,6 +33,7 @@ fn write_stderr(message: &str) {
 
 fn dispatch(args: &[OsString]) -> ExitCode {
     match args.first().and_then(|arg| arg.to_str()) {
+        Some("fs-guard") => fs_guard::run(&args[1..]),
         Some("--help") | Some("-h") => {
             write_stdout(HELP_TEXT.trim_end());
             ExitCode::SUCCESS
