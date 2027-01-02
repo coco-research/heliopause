@@ -45,6 +45,7 @@ struct WorkflowState {
     job_name: Option<String>,
     uses_matrix_os: bool,
     has_static_matrix_os: bool,
+    has_other_matrix_axis: bool,
     matrix_os_err: Option<String>,
     strategy_indent: Option<usize>,
     matrix_indent: Option<usize>,
@@ -101,7 +102,9 @@ impl WorkflowState {
                     return Err(err);
                 }
                 let has_os = self.has_static_matrix_os
-                    || (self.include_item_count > 0 && !self.include_missing_os);
+                    || (self.include_item_count > 0
+                        && !self.include_missing_os
+                        && !self.has_other_matrix_axis);
                 if !has_os || self.invalid_matrix {
                     return Err(stop(
                         &format!(
@@ -114,6 +117,7 @@ impl WorkflowState {
         }
         self.uses_matrix_os = false;
         self.has_static_matrix_os = false;
+        self.has_other_matrix_axis = false;
         self.invalid_matrix = false;
         self.matrix_os_err = None;
         self.include_item_count = 0;
@@ -229,6 +233,12 @@ impl WorkflowState {
                     return Err(stop("unsupported inline matrix include", display_path));
                 }
                 self.include_indent = Some(line.indent);
+            } else if self.matrix_key_indent == Some(line.indent)
+                && !line.has_list_marker
+                && !line.key.eq_ignore_ascii_case("os")
+                && !line.key.eq_ignore_ascii_case("exclude")
+            {
+                self.has_other_matrix_axis = true;
             }
         }
         Ok(())
@@ -455,6 +465,9 @@ fn check_workflow_file(path: &Path) -> Result<(), String> {
         if raw_line.contains(&b'\r') {
             return Err(stop("unsupported carriage return", &display_path));
         }
+        if raw_line.contains(&0) {
+            return Err(stop("unsupported NUL byte in workflow", &display_path));
+        }
 
         // Convert invalid UTF-8 bytes lossily per line so one bad byte never silences the check.
         let line = String::from_utf8_lossy(&raw_line);
@@ -678,6 +691,9 @@ fn check_single_line_balanced(rest: &str, display_path: &str) -> Result<(), Stri
             None => match b {
                 b'#' if idx == 0 || matches!(bytes[idx - 1], b' ' | b'\t') => break,
                 b' ' | b'\t' => {}
+                b'?' if at_val_start
+                    && !brackets.is_empty()
+                    && matches!(bytes.get(idx + 1).copied(), None | Some(b' ' | b'\t')) => {}
                 b'&' | b'!' if at_val_start => {
                     while idx + 1 < bytes.len()
                         && !matches!(
