@@ -310,3 +310,106 @@ fn broken_pipe_and_missing_paths_exit_cleanly() {
     assert_eq!(nl.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&nl.stderr).contains("newline"));
 }
+
+#[cfg(unix)]
+#[test]
+fn stranger_snapshot_tracks_symlink_targets_and_rejects_target_newlines() {
+    let tmp = TempDir::new("hp-snap-sym");
+    let home = tmp.0.join("home");
+    let t1 = tmp.0.join("t1");
+    let t2 = tmp.0.join("t2");
+    write_file(&t1, b"one\n");
+    write_file(&t2, b"two\n");
+    fs::create_dir_all(&home).expect("mkdir home");
+    let link = home.join("ptr");
+    symlink(&t1, &link).expect("symlink t1");
+
+    let diff_pair = |a: &Path, b: &Path| {
+        xtask([
+            OsStr::new("stranger-snapshot"),
+            OsStr::new("--diff"),
+            a.as_os_str(),
+            b.as_os_str(),
+        ])
+    };
+    let snap = |name: &str| {
+        let out = xtask([OsStr::new("stranger-snapshot"), home.as_os_str()]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let p = tmp.0.join(name);
+        write_file(&p, &out.stdout);
+        (p, String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+
+    // 1. Target changed (t1 -> t2): detected as changed, not removed + added.
+    let (s1, txt1) = snap("s1.txt");
+    assert!(txt1.contains("ptr symlink "), "{txt1}");
+    assert!(txt1.contains("t1"), "{txt1}");
+    fs::remove_file(&link).expect("rm link");
+    symlink(&t2, &link).expect("symlink t2");
+    let (s2, _) = snap("s2.txt");
+    let d1 = diff_pair(&s1, &s2);
+    let d1_text = String::from_utf8_lossy(&d1.stdout);
+    assert_eq!(d1.status.code(), Some(1), "{d1_text}");
+    assert!(
+        d1_text.contains("changed:")
+            && !d1_text.contains("removed:")
+            && !d1_text.contains("added:"),
+        "{d1_text}"
+    );
+
+    // 2. Ambiguous target text with spaces, " symlink 0o755", and fake " -> x (len=1)".
+    fs::remove_file(&link).expect("rm link");
+    symlink("a symlink 0o755 -> x (len=1) b", &link).expect("symlink tricky 1");
+    let (s3, _) = snap("s3.txt");
+    fs::remove_file(&link).expect("rm link");
+    symlink("c symlink 0o755 -> x (len=1) d", &link).expect("symlink tricky 2");
+    let (s4, _) = snap("s4.txt");
+    let d2 = diff_pair(&s3, &s4);
+    let d2_text = String::from_utf8_lossy(&d2.stdout);
+    assert_eq!(d2.status.code(), Some(1), "{d2_text}");
+    assert!(
+        d2_text.contains("changed:")
+            && !d2_text.contains("removed:")
+            && !d2_text.contains("added:"),
+        "{d2_text}"
+    );
+
+    // 3. Dangling symlink target change (nope1 -> nope2).
+    fs::remove_file(&link).expect("rm link");
+    symlink("nope1", &link).expect("symlink nope1");
+    let (s5, txt5) = snap("s5.txt");
+    assert!(txt5.contains("nope1"), "{txt5}");
+    fs::remove_file(&link).expect("rm link");
+    symlink("nope2", &link).expect("symlink nope2");
+    let (s6, _) = snap("s6.txt");
+    let d3 = diff_pair(&s5, &s6);
+    let d3_text = String::from_utf8_lossy(&d3.stdout);
+    assert_eq!(d3.status.code(), Some(1), "{d3_text}");
+    assert!(
+        d3_text.contains("changed:")
+            && !d3_text.contains("removed:")
+            && !d3_text.contains("added:"),
+        "{d3_text}"
+    );
+
+    // 4. Symlink to a folder is recorded with target and never walked into.
+    let real_dir = tmp.0.join("real-dir");
+    write_file(&real_dir.join("inside.txt"), b"hidden\n");
+    fs::remove_file(&link).expect("rm link");
+    symlink(&real_dir, home.join("dir-link")).expect("symlink dir");
+    let (_, txt_dir) = snap("s-dir.txt");
+    assert!(txt_dir.contains("dir-link symlink "), "{txt_dir}");
+    assert!(txt_dir.contains("real-dir"), "{txt_dir}");
+    assert!(!txt_dir.contains("dir-link/inside.txt"), "{txt_dir}");
+
+    // 5. Symlink target containing a newline is refused with exit 1.
+    symlink("bad\ntarget", home.join("nl-link")).expect("symlink newline");
+    let nl_res = xtask([OsStr::new("stranger-snapshot"), home.as_os_str()]);
+    assert_eq!(nl_res.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&nl_res.stderr).contains("newline"));
+}

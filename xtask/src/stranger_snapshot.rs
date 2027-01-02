@@ -217,7 +217,24 @@ fn walk_home(
             push_line(lines, &path, &format!(" dir 0o{mode:o}"));
             walk_home(&path, depth + 1, excl, lines)?;
         } else if ft.is_symlink() {
-            push_line(lines, &path, &format!(" symlink 0o{mode:o}"));
+            let target = fs::read_link(&path)
+                .map_err(|e| format!("stranger-snapshot: readlink {}: {e}", path.display()))?;
+            let tb = path_bytes(target.as_os_str());
+            if tb.contains(&b'\n') {
+                return Err(
+                    "stranger-snapshot: refusing a symlink target that contains a newline"
+                        .to_owned(),
+                );
+            }
+            let pb = path_bytes(path.as_os_str());
+            let head = format!(" symlink 0o{mode:o} -> ");
+            let tail = format!(" (len={})", tb.len());
+            let mut line = Vec::with_capacity(pb.len() + head.len() + tb.len() + tail.len());
+            line.extend_from_slice(pb);
+            line.extend_from_slice(head.as_bytes());
+            line.extend_from_slice(tb);
+            line.extend_from_slice(tail.as_bytes());
+            lines.push(line);
         } else if ft.is_file() {
             let digest = sha256_file(&path)
                 .map_err(|e| format!("stranger-snapshot: hash {}: {e}", path.display()))?;
@@ -248,7 +265,34 @@ fn is_octal(tok: &[u8]) -> bool {
         .is_some_and(|r| !r.is_empty() && r.iter().all(|b| (b'0'..=b'7').contains(b)))
 }
 
+fn symlink_entry_key(line: &[u8]) -> Option<&[u8]> {
+    let without_paren = line.strip_suffix(b")")?;
+    let marker = without_paren.windows(6).rposition(|w| w == b" (len=")?;
+    let digits = &without_paren[marker + 6..];
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let target_len: usize = std::str::from_utf8(digits).ok()?.parse().ok()?;
+    let before_len = &without_paren[..marker];
+    let target_start = before_len.len().checked_sub(target_len)?;
+    let before_target = before_len[..target_start].strip_suffix(b" -> ")?;
+    let mut parts = before_target.rsplit(|&b| b == b' ');
+    let mode = parts.next()?;
+    let kind = parts.next()?;
+    if kind != b"symlink" || !is_octal(mode) {
+        return None;
+    }
+    Some(
+        &before_target[..before_target
+            .len()
+            .saturating_sub(kind.len() + mode.len() + 2)],
+    )
+}
+
 fn entry_key(line: &[u8]) -> &[u8] {
+    if let Some(key) = symlink_entry_key(line) {
+        return key;
+    }
     let mut parts = line.rsplit(|&b| b == b' ');
     let last = parts.next().unwrap_or(b"");
     if is_octal(last) {

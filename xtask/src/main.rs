@@ -5,7 +5,7 @@
 //! existing shell scripts until the Rust rewrite reaches full parity
 //! and legacy scripts are retired.
 
-mod stranger_test;
+mod stranger_snapshot;
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -59,7 +59,7 @@ fn dispatch(args: &[OsString]) -> ExitCode {
             write_stdout(HELP_TEXT.trim_end());
             ExitCode::SUCCESS
         }
-        Some("stranger-snapshot") => stranger_test::run(&args[1..]),
+        Some("stranger-snapshot") => stranger_snapshot::run(&args[1..]),
         None | Some(_) => {
             write_stderr(HELP_TEXT.trim_end());
             ExitCode::from(2)
