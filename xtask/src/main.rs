@@ -4,10 +4,12 @@
 //! Each subcommand lives in its own module beside the existing scripts until
 //! the Rust rewrite reaches full parity and the legacy scripts are retired.
 
-// Lexer module for the filesystem-guard text check; wired into the guard
-// subcommand in the follow-up change.
+// Lexer and syntax helpers for the filesystem-guard text check; wired into
+// the guard subcommand in the follow-up changes.
 #[allow(dead_code)]
 pub(crate) mod fs_guard_lex;
+#[allow(dead_code)]
+pub(crate) mod fs_guard_parse;
 
 use std::env;
 use std::ffi::OsString;

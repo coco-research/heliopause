@@ -5,6 +5,11 @@
 //! literals, and Rust `Pattern_White_Space` while preserving line numbers and
 //! keeping Rust lifetimes intact. Invalid UTF-8 bytes emit `Tok::Other` so a
 //! bad byte never silences scanning.
+//!
+//! Known limit: identifiers are matched with `char::is_alphabetic` /
+//! `char::is_alphanumeric` plus a short list of combining marks rather than
+//! full Unicode XID (for example, a name containing `U+2118` or an Indic
+//! virama is split), so do not treat this as a full Rust lexer.
 
 const PATH_KEYWORDS: &str = "return break continue yield in if else match loop while for let mut ref const static fn pub type where as move async unsafe extern impl trait struct enum mod use box dyn";
 
@@ -178,7 +183,10 @@ fn skip_trivia(src: &[u8], i: &mut usize, line: &mut usize) -> bool {
             }
         }
     } else if b == b'\'' {
-        *i += char_literal_len(src, *i).unwrap_or(1);
+        let Some(len) = char_literal_len(src, *i) else {
+            return false;
+        };
+        *i += len;
     } else if matches!(b, b'\n' | b' ' | b'\t' | b'\r' | 0x0b | 0x0c) {
         step_byte(src, i, line);
     } else if b >= 0x80 {
