@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# crates/heliopause-fs is the single crate allowed to perform direct filesystem
+# writes (using symlink-refusing openat/linkat/rename primitives).
+# Clippy loads the nearest clippy.toml, overriding the root list for this crate.

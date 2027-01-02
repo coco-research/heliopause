@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# Compiler-backed filesystem write guard for every shipped/production target
+# (lib, bins, build.rs, proc-macro, examples) outside
+# crates/heliopause-fs (which carries its own empty override clippy.toml).
+# Enforced with `-F clippy::disallowed_methods -F clippy::disallowed_types`
+# in CI so #[allow], #[expect], and Cargo [lints] overrides are hard errors.
+# Test and bench targets (tests/, benches/, #[cfg(test)]) are intentionally
+# exempt from disallowed fs calls in CI so tests can build temporary directories
+# and symlink fixtures (never shipped, and `-F unsafe_code` still holds).
+# std::io::Write is not banned because in-memory writers need it and no crate
+# outside heliopause-fs can construct a writable std::fs::File without these
+# methods or unsafe code.
+#
+# ponytail: ceiling = Unix/portable stdlib methods only (macOS + Linux CI);
+# Windows-only std::os::windows::fs::* paths warn as unreachable on Unix under
+# -D warnings and should be added if a Windows CI target is introduced.
+
+disallowed-methods = [
+  "std::fs::write",
+  "std::fs::create_dir",
+  "std::fs::create_dir_all",
+  "std::fs::remove_file",
+  "std::fs::remove_dir",
+  "std::fs::remove_dir_all",
+  "std::fs::rename",
+  "std::fs::copy",
+  "std::fs::hard_link",
+  "std::fs::set_permissions",
+  "std::fs::soft_link",
+  "std::fs::File::create",
+  "std::fs::File::create_new",
+  "std::fs::File::options",
+  "std::fs::File::set_len",
+  "std::fs::File::set_permissions",
+  "std::fs::File::set_modified",
+  "std::fs::File::set_times",
+  "std::fs::OpenOptions::new",
+  "std::fs::OpenOptions::open",
+  "std::fs::DirBuilder::new",
+  "std::fs::DirBuilder::create",
+  "std::os::unix::fs::symlink",
+  "std::os::unix::fs::chown",
+  "std::os::unix::fs::lchown",
+  "std::os::unix::fs::fchown",
+  "std::os::unix::fs::chroot",
+  "std::os::unix::fs::FileExt::write_at",
+  "std::os::unix::fs::FileExt::write_all_at",
+  "std::os::unix::net::UnixListener::bind",
+  "std::os::unix::net::UnixListener::bind_addr",
+  "std::os::unix::net::UnixDatagram::bind",
+  "std::os::unix::net::UnixDatagram::bind_addr",
+  "std::env::set_current_dir",
+]
+
+disallowed-types = [
+  "std::fs::OpenOptions",
+  "std::fs::DirBuilder",
+]

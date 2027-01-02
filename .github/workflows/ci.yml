@@ -109,7 +109,18 @@ jobs:
           rustc --version
           cargo --version
           cargo fmt --all -- --check
-          cargo clippy --workspace --locked --offline --all-targets -- -D warnings
+          # Production, build-script, proc-macro, and example targets outside
+          # heliopause-fs forbid unsafe_code and direct fs writes across
+          # default, --no-default-features, and --all-features. --no-deps keeps
+          # heliopause-fs exempt when another workspace crate depends on it.
+          # Test and bench targets (never shipped) may create temp dirs and
+          # symlink fixtures while still forbidding unsafe_code.
+          for feat in "" "--no-default-features" "--all-features"; do
+            env -u CLIPPY_CONF_DIR cargo clippy --workspace --exclude heliopause-fs --no-deps $feat --locked --offline -- -F unsafe_code -F clippy::disallowed_methods -F clippy::disallowed_types -D warnings
+            env -u CLIPPY_CONF_DIR cargo clippy --workspace --exclude heliopause-fs --no-deps --examples $feat --locked --offline -- -F unsafe_code -F clippy::disallowed_methods -F clippy::disallowed_types -D warnings
+            env -u CLIPPY_CONF_DIR cargo clippy --workspace --exclude heliopause-fs --no-deps --all-targets $feat --locked --offline -- -F unsafe_code -A clippy::disallowed_methods -A clippy::disallowed_types -D warnings
+            env -u CLIPPY_CONF_DIR cargo clippy -p heliopause-fs --no-deps --all-targets $feat --locked --offline -- -D warnings
+          done
           cargo test --workspace --locked --offline
 
 # ponytail: ceiling = ubuntu-24.04 and macos-15 only, so no Intel mac and no
