@@ -687,7 +687,7 @@
         var chip = el("code", "cmd");
         if (!start.isLauncher) {
           var cd = el("span");
-          cd.textContent = "cd " + start.dir + " &&";
+          cd.textContent = start.prefix.trim();
           chip.appendChild(cd);
           chip.appendChild(document.createTextNode(" "));
         }

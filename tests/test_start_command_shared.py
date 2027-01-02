@@ -56,9 +56,10 @@ async function run(cfg) {
 (async function () {
   var b = env("").sb, hasHelper = typeof b.HP.startCommand === "function", hasQuote = typeof b.HP.shellQuote === "function";
   var quoted = hasQuote ? { safe: b.HP.shellQuote("/tmp/a_b-c.d~+1"), spacedQuote: b.HP.shellQuote("/tmp/my's lab") } : null;
+  var quotedTilde = typeof b.HP.shellQuoteDir === "function" ? b.HP.shellQuoteDir("~") : null;
   var cases = JSON.parse(process.argv[4]), results = {};
   for (var i = 0; i < cases.length; i++) results[cases[i][0]] = await run({ locPort: cases[i][1], data: cases[i][2] === null ? null : payload(cases[i][2]) });
-  process.stdout.write(JSON.stringify({ hasHelper, hasQuote, quoted, results }));
+  process.stdout.write(JSON.stringify({ hasHelper, hasQuote, quoted, quotedTilde, results }));
 })().catch((err) => { console.error(err && err.stack ? err.stack : err); process.exit(1); });
 """
 
@@ -78,6 +79,9 @@ def test_shared_start_command_matches_in_helper_now_and_welcome() -> None:
         ("launcherDefault", "", {"launcher": True, "port": 4300, "app_dir": "~/Heliopause"}, "heliopause up", "heliopause up"), ("launcherCustom", "", {"launcher": True, "port": 4311, "lab": "X"}, "heliopause up --port 4311 --lab X", "heliopause up --port 4311 --lab X"),
         ("launcherQuotedLab", "", {"launcher": True, "port": 4300, "lab": "/tmp/my's lab"}, "heliopause up --lab '/tmp/my'\\''s lab'", "heliopause up --lab '/tmp/my'\\''s lab'"),
         ("cloneDefault", "", {"port": 4300, "app_dir": "~/Heliopause"}, "python3 -B -m atlas up", "cd ~/Heliopause && python3 -B -m atlas up"), ("cloneOnlyLab", "", {"port": 4300, "lab": "X", "app_dir": "~/Heliopause"}, "python3 -B -m atlas up --lab X", "cd ~/Heliopause && python3 -B -m atlas up --lab X"),
+        ("cloneSpacedAbsDir", "", {"port": 4300, "app_dir": "/tmp/my app/Heliopause"}, "python3 -B -m atlas up", "cd '/tmp/my app/Heliopause' && python3 -B -m atlas up"),
+        ("cloneSpacedHomeDir", "", {"port": 4300, "app_dir": "~/My Folder/Heliopause"}, "python3 -B -m atlas up", "cd ~/'My Folder/Heliopause' && python3 -B -m atlas up"),
+        ("cloneQuotedHomeDir", "", {"port": 4300, "app_dir": "~/O'Brien Labs/Heliopause"}, "python3 -B -m atlas up", "cd ~/'O'\\''Brien Labs/Heliopause' && python3 -B -m atlas up"),
         ("cloneCustomQuoted", "", {"port": 4311, "lab": "/tmp/my's lab", "app_dir": "/opt/hp"}, "python3 -B -m atlas up --port 4311 --lab '/tmp/my'\\''s lab'", "cd /opt/hp && python3 -B -m atlas up --port 4311 --lab '/tmp/my'\\''s lab'"),
         ("portZeroFallback", "4312", {"launcher": True, "port": 0}, "heliopause up --port 4312", "heliopause up --port 4312"), ("portNegFallback", "4312", {"launcher": True, "port": -1}, "heliopause up --port 4312", "heliopause up --port 4312"),
     ]
@@ -90,3 +94,12 @@ def test_shared_start_command_matches_in_helper_now_and_welcome() -> None:
     for name, _p, _d, cmd, full in cases:
         got = out["results"][name]
         assert (got["helper"]["cmd"], got["helper"]["full"], got["welcomeCmd"], got["nowChip"], got["nowCopied"]) == (cmd, full, cmd, full, full), name
+    for name, _p, data, _cmd, full in cases:
+        if data and "app_dir" in data:
+            got = out["results"][name]
+            assert got["helper"]["dir"] == data["app_dir"], name
+            if name in ("cloneDefault", "cloneSpacedAbsDir", "cloneSpacedHomeDir", "cloneQuotedHomeDir"):
+                assert got["helper"]["quotedDir"] == full.split(" && ")[0][3:], name
+                if data["app_dir"].startswith("~/"):
+                    assert got["helper"]["quotedDir"].startswith("~/"), name
+    assert out["quotedTilde"] == "~"
