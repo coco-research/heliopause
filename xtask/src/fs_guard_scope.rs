@@ -39,7 +39,9 @@ pub(crate) enum Binding {
     TypeShadow {
         conditional: bool,
     },
-    ValueShadow,
+    ValueShadow {
+        conditional: bool,
+    },
     Path {
         id: usize,
         scope: ScopeId,
@@ -67,6 +69,7 @@ struct Query<'a> {
     segs: &'a [Seg],
     leading: bool,
     allow_prelude: bool,
+    self_assoc_only: bool,
     depth: usize,
 }
 
@@ -208,7 +211,7 @@ pub(crate) fn forbidden_symbol(path: &str) -> Option<String> {
     })
 }
 
-type Visited = HashSet<(ScopeId, Vec<Seg>, bool, bool)>;
+type Visited = HashSet<(ScopeId, Vec<Seg>, bool, bool, bool)>;
 
 impl<'a> ResolveCtx<'a> {
     fn emit(&mut self, path: String, ns_out: Option<&mut Vec<Namespace>>) {
@@ -248,6 +251,7 @@ impl<'a> ResolveCtx<'a> {
                     segs: &next,
                     leading: *leading,
                     allow_prelude: true,
+                    self_assoc_only: false,
                     depth: depth + 1,
                 };
                 self.resolve(q, ns_out.as_deref_mut(), visited);
@@ -277,7 +281,13 @@ impl<'a> ResolveCtx<'a> {
             self.depth_exceeded = true;
             return;
         }
-        let key = (q.scope, q.segs.to_vec(), q.leading, q.allow_prelude);
+        let key = (
+            q.scope,
+            q.segs.to_vec(),
+            q.leading,
+            q.allow_prelude,
+            q.self_assoc_only,
+        );
         if !visited.insert(key.clone()) {
             return;
         }
@@ -297,6 +307,7 @@ impl<'a> ResolveCtx<'a> {
                     segs: &q.segs[1..],
                     leading: false,
                     allow_prelude: false,
+                    self_assoc_only: false,
                     depth: q.depth + 1,
                 };
                 return self.resolve(next, ns_out, visited);
@@ -307,6 +318,7 @@ impl<'a> ResolveCtx<'a> {
                     segs: &q.segs[1..],
                     leading: false,
                     allow_prelude: false,
+                    self_assoc_only: false,
                     depth: q.depth + 1,
                 };
                 return self.resolve(next, ns_out, visited);
@@ -324,6 +336,7 @@ impl<'a> ResolveCtx<'a> {
                     segs: rest,
                     leading: false,
                     allow_prelude: false,
+                    self_assoc_only: false,
                     depth: q.depth + 1,
                 };
                 return self.resolve(next, ns_out, visited);
@@ -349,23 +362,27 @@ impl<'a> ResolveCtx<'a> {
                                         segs: &next_segs,
                                         leading: *bl,
                                         allow_prelude: true,
+                                        self_assoc_only: false,
                                         depth: q.depth + 1,
                                     };
                                     self.resolve(next, ns_out.as_deref_mut(), visited);
                                 }
                             }
                         }
-                        if let Some((ts, tsegs, tl)) = &node.impl_target {
-                            let mut next_segs = tsegs.clone();
-                            next_segs.extend(q.segs[1..].iter().cloned());
-                            let next = Query {
-                                scope: *ts,
-                                segs: &next_segs,
-                                leading: *tl,
-                                allow_prelude: true,
-                                depth: q.depth + 1,
-                            };
-                            self.resolve(next, ns_out.as_deref_mut(), visited);
+                        if !q.self_assoc_only {
+                            if let Some((ts, tsegs, tl)) = &node.impl_target {
+                                let mut next_segs = tsegs.clone();
+                                next_segs.extend(q.segs[1..].iter().cloned());
+                                let next = Query {
+                                    scope: *ts,
+                                    segs: &next_segs,
+                                    leading: *tl,
+                                    allow_prelude: true,
+                                    self_assoc_only: false,
+                                    depth: q.depth + 1,
+                                };
+                                self.resolve(next, ns_out.as_deref_mut(), visited);
+                            }
                         }
                         break;
                     }
@@ -401,8 +418,8 @@ impl<'a> ResolveCtx<'a> {
                                 unconditional_shadow = true;
                             }
                         }
-                        Binding::ValueShadow => {
-                            if ns_out.is_none() && q.segs.len() == 1 {
+                        Binding::ValueShadow { conditional } => {
+                            if !conditional && ns_out.is_none() && q.segs.len() == 1 {
                                 unconditional_shadow = true;
                             }
                         }
@@ -434,6 +451,7 @@ impl<'a> ResolveCtx<'a> {
                                 segs: &next_segs,
                                 leading: *bl,
                                 allow_prelude: true,
+                                self_assoc_only: false,
                                 depth: q.depth + 1,
                             };
                             self.resolve(next, ns_out.as_deref_mut(), visited);
@@ -452,6 +470,7 @@ impl<'a> ResolveCtx<'a> {
                         segs: &q.segs[1..],
                         leading: false,
                         allow_prelude: false,
+                        self_assoc_only: false,
                         depth: q.depth + 1,
                     };
                     self.resolve(next, ns_out.as_deref_mut(), visited);
@@ -481,6 +500,7 @@ impl<'a> ResolveCtx<'a> {
                                     segs: q.segs,
                                     leading: false,
                                     allow_prelude: false,
+                                    self_assoc_only: false,
                                     depth: q.depth + 1,
                                 };
                                 self.resolve(next, ns_out.as_deref_mut(), visited);
@@ -548,6 +568,7 @@ pub(crate) fn build_glob_targets(graph: &ScopeGraph) -> GlobTargets {
                     segs: gsegs,
                     leading: *gl,
                     allow_prelude: true,
+                    self_assoc_only: false,
                     depth: 0,
                 };
                 ctx.resolve(q, Some(&mut found), &mut HashSet::new());
@@ -574,15 +595,58 @@ pub(crate) fn build_glob_targets(graph: &ScopeGraph) -> GlobTargets {
 }
 
 pub(crate) fn resolve_path(scope: ScopeId, segs: &[Seg], leading: bool, ctx: &mut ResolveCtx<'_>) {
+    resolve_path_opts(scope, segs, leading, false, ctx);
+}
+
+pub(crate) fn resolve_path_opts(
+    scope: ScopeId,
+    segs: &[Seg],
+    leading: bool,
+    self_assoc_only: bool,
+    ctx: &mut ResolveCtx<'_>,
+) {
     ctx.steps = 0;
     let q = Query {
         scope,
         segs,
         leading,
         allow_prelude: true,
+        self_assoc_only,
         depth: 0,
     };
     ctx.resolve(q, None, &mut HashSet::new());
+}
+
+/// Fail-closed associated-type projection without full trait/type unification.
+/// ponytail: checks every `impl`/`trait` body declaring `tail_segs[0]` rather
+/// than unifying receiver types or blanket impls; may raise rare false alarms
+/// but never misses a write through an associated type.
+pub(crate) fn resolve_assoc_projection(tail_segs: &[Seg], ctx: &mut ResolveCtx<'_>) {
+    let Some((assoc_name, rest)) = tail_segs.split_first() else {
+        return;
+    };
+    let graph = ctx.graph;
+    for node in &graph.nodes {
+        if !node.is_item_body {
+            continue;
+        }
+        let Some(binds) = node.assoc_types.get(assoc_name) else {
+            continue;
+        };
+        for b in binds {
+            if let Binding::Path {
+                scope,
+                segs,
+                leading,
+                ..
+            } = b
+            {
+                let mut next = segs.clone();
+                next.extend(rest.iter().cloned());
+                resolve_path(*scope, &next, *leading, ctx);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -866,9 +930,10 @@ mod tests {
             vec![bind_path(1, ScopeId(0), &["std", "fs"], false, false)],
         );
         let fn_block = graph.push_node(ScopeId(0), true, false);
-        graph.nodes[fn_block.0]
-            .named
-            .insert(b"fs".to_vec(), vec![Binding::ValueShadow]);
+        graph.nodes[fn_block.0].named.insert(
+            b"fs".to_vec(),
+            vec![Binding::ValueShadow { conditional: false }],
+        );
         graph.nodes[fn_block.0]
             .globs
             .push(bind_path(2, fn_block, &["fs"], false, false));
@@ -878,6 +943,55 @@ mod tests {
         resolve_path(fn_block, &segs(&["fs", "write"]), false, &mut ctx);
         assert!(ctx.out.contains("std::fs::write"), "got {:?}", ctx.out);
         assert!(targets[&(fn_block, 0)].contains(&Namespace::Std("std::fs".into())));
+
+        let write_mod = graph.ensure_mod(ScopeId(0), b"write_cfg");
+        graph.nodes[write_mod.0].named.insert(
+            b"write".to_vec(),
+            vec![bind_path(
+                9,
+                ScopeId(0),
+                &["std", "fs", "write"],
+                false,
+                false,
+            )],
+        );
+        let cfg_val = graph.push_node(write_mod, true, false);
+        graph.nodes[cfg_val.0].named.insert(
+            b"write".to_vec(),
+            vec![Binding::ValueShadow { conditional: true }],
+        );
+        let mut cfg_val_ctx = ResolveCtx::new(&graph, &targets);
+        resolve_path(cfg_val, &segs(&["write"]), false, &mut cfg_val_ctx);
+        assert!(cfg_val_ctx.out.contains("std::fs::write"));
+
+        let impl_node = graph.push_node(ScopeId(0), true, true);
+        graph.nodes[impl_node.0].impl_target =
+            Some((ScopeId(0), segs(&["std", "fs", "File"]), false));
+        graph.nodes[impl_node.0].assoc_types.insert(
+            b"Handle".to_vec(),
+            vec![bind_path(
+                10,
+                ScopeId(0),
+                &["std", "fs", "File"],
+                false,
+                false,
+            )],
+        );
+        let mut self_assoc = ResolveCtx::new(&graph, &targets);
+        resolve_path_opts(
+            impl_node,
+            &segs(&["Self", "create"]),
+            false,
+            true,
+            &mut self_assoc,
+        );
+        assert!(self_assoc.out.is_empty());
+        let mut proj = ResolveCtx::new(&graph, &targets);
+        resolve_assoc_projection(&segs(&["Handle", "create"]), &mut proj);
+        assert!(proj.out.contains("std::fs::File::create"));
+        let mut fn_proj = ResolveCtx::new(&graph, &targets);
+        resolve_assoc_projection(&segs(&["create"]), &mut fn_proj);
+        assert!(fn_proj.out.is_empty());
 
         let type_block = graph.push_node(ScopeId(0), true, false);
         graph.nodes[type_block.0].named.insert(

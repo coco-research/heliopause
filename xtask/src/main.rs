@@ -11,6 +11,8 @@ pub(crate) mod fs_guard_lex;
 #[allow(dead_code)]
 pub(crate) mod fs_guard_parse;
 #[allow(dead_code)]
+pub(crate) mod fs_guard_scan_syntax;
+#[allow(dead_code)]
 pub(crate) mod fs_guard_scope;
 
 use std::env;
