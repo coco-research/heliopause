@@ -693,15 +693,20 @@ def tighten_lab(
         if pfd is not None:
             try:
                 changed += _fchmod_dir(pfd, 0o700)
-                for sub in sorted(os.listdir(pfd)):
-                    sfd = _open_real_dir_fd(pfd, sub)
-                    if sfd is not None:
-                        try:
-                            changed += int(_tighten_file_fd(sfd, project_file, 0o600))
-                        finally:
-                            os.close(sfd)
-            except OSError:
-                pass
+                try:
+                    subs = sorted(os.listdir(pfd))
+                except OSError:
+                    subs = []
+                for sub in subs:
+                    try:
+                        sfd = _open_real_dir_fd(pfd, sub)
+                        if sfd is not None:
+                            try:
+                                changed += int(_tighten_file_fd(sfd, project_file, 0o600))
+                            finally:
+                                os.close(sfd)
+                    except OSError:
+                        continue
             finally:
                 os.close(pfd)
     finally:
