@@ -109,8 +109,8 @@ fn check_tree(root: &Path) -> Result<Vec<String>, String> {
     check_clippy_configs(root, &mut findings);
     let allowed = match load_allowed_crates(root) {
         Ok(set) => set,
-        Err(errs) => {
-            findings.extend(errs);
+        Err(err) => {
+            findings.push(err);
             BTreeSet::new()
         }
     };
@@ -194,120 +194,40 @@ fn check_clippy_configs(root: &Path, findings: &mut Vec<String>) {
     }
 }
 
-fn load_allowed_crates(root: &Path) -> Result<BTreeSet<String>, Vec<String>> {
+fn load_allowed_crates(root: &Path) -> Result<BTreeSet<String>, String> {
     let xtask_dir = root.join("xtask");
     match fs::symlink_metadata(&xtask_dir) {
         Ok(meta) if !meta.file_type().is_symlink() && meta.file_type().is_dir() => {}
-        Ok(_) => return Err(vec!["xtask: must be a real directory".into()]),
-        Err(err) => return Err(vec![format!("xtask: cannot inspect: {err}")]),
+        Ok(_) => return Err("xtask: must be a real directory".into()),
+        Err(err) => return Err(format!("xtask: cannot inspect: {err}")),
     }
     let path = xtask_dir.join("fs_guard_crates.txt");
     match fs::symlink_metadata(&path) {
         Ok(meta) if !meta.file_type().is_symlink() && meta.file_type().is_file() => {}
         Ok(_) => {
-            return Err(vec![
-                "xtask/fs_guard_crates.txt: must be a regular file".into()
-            ]);
+            return Err("xtask/fs_guard_crates.txt: must be a regular file".into());
         }
         Err(err) => {
-            return Err(vec![format!(
+            return Err(format!(
                 "xtask/fs_guard_crates.txt: missing or unreadable: {err}"
-            )]);
+            ));
         }
     }
-    let bytes = fs::read(&path)
-        .map_err(|err| vec![format!("xtask/fs_guard_crates.txt: cannot read: {err}")])?;
+    let bytes =
+        fs::read(&path).map_err(|err| format!("xtask/fs_guard_crates.txt: cannot read: {err}"))?;
     let text = std::str::from_utf8(&bytes)
-        .map_err(|_| vec!["xtask/fs_guard_crates.txt: must be valid UTF-8".into()])?;
-    parse_allowed_crates(text)
+        .map_err(|_| "xtask/fs_guard_crates.txt: must be valid UTF-8".to_string())?;
+    Ok(parse_allowed_crates(text))
 }
 
-fn parse_allowed_crates(text: &str) -> Result<BTreeSet<String>, Vec<String>> {
-    let mut allowed = BTreeSet::new();
-    let mut errors = Vec::new();
-    for (idx, raw) in text.lines().enumerate() {
-        let line_no = idx + 1;
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.ends_with(" (*)") {
-            errors.push(format!(
-                "xtask/fs_guard_crates.txt:{line_no}: remove trailing ' (*)' marker"
-            ));
-            continue;
-        }
-        let Some((pkg, lic)) = line.rsplit_once('|') else {
-            errors.push(format!(
-                "xtask/fs_guard_crates.txt:{line_no}: expected '<package>|<license>'"
-            ));
-            continue;
-        };
-        if pkg != pkg.trim() || lic != lic.trim() || pkg.is_empty() || lic.is_empty() {
-            errors.push(format!(
-                "xtask/fs_guard_crates.txt:{line_no}: empty or padded package/license"
-            ));
-            continue;
-        }
-        let base = pkg.strip_suffix(" (proc-macro)").unwrap_or(pkg);
-        if base.contains('(') || base.contains(')') {
-            errors.push(format!(
-                "xtask/fs_guard_crates.txt:{line_no}: path or git crate sources are refused"
-            ));
-            continue;
-        }
-        let mut parts = base.split_whitespace();
-        let valid_pkg = matches!(
-            (parts.next(), parts.next(), parts.next()),
-            (Some(name), Some(ver), None) if !name.is_empty() && is_semver_version(ver)
-        );
-        if !valid_pkg {
-            errors.push(format!(
-                "xtask/fs_guard_crates.txt:{line_no}: expected '<name> v<version>[ (proc-macro)]|<license>'"
-            ));
-            continue;
-        }
-        allowed.insert(line.to_string());
-    }
-    if errors.is_empty() {
-        Ok(allowed)
-    } else {
-        Err(errors)
-    }
-}
-
-fn is_semver_ident(part: &str) -> bool {
-    !part.is_empty()
-        && part.split('.').all(|seg| {
-            !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        })
-}
-
-fn is_semver_version(ver: &str) -> bool {
-    let Some(rest) = ver.strip_prefix('v') else {
-        return false;
-    };
-    let (before_build, build) = rest
-        .split_once('+')
-        .map_or((rest, None), |(a, b)| (a, Some(b)));
-    let (core, pre) = before_build
-        .split_once('-')
-        .map_or((before_build, None), |(a, b)| (a, Some(b)));
-    let mut nums = core.split('.');
-    let core_ok = matches!(
-        (nums.next(), nums.next(), nums.next(), nums.next()),
-        (Some(a), Some(b), Some(c), None)
-            if !a.is_empty()
-                && !b.is_empty()
-                && !c.is_empty()
-                && a.bytes().all(|x| x.is_ascii_digit())
-                && b.bytes().all(|x| x.is_ascii_digit())
-                && c.bytes().all(|x| x.is_ascii_digit())
-                && (a.len() == 1 || !a.starts_with('0'))
-                && (b.len() == 1 || !b.starts_with('0'))
-                && (c.len() == 1 || !c.starts_with('0'))
-    );
-    core_ok && pre.is_none_or(is_semver_ident) && build.is_none_or(is_semver_ident)
+// Exact letter-for-letter matching against `cargo tree` rows makes format
+// validation unnecessary: a malformed or stale row can never match and only refuses.
+fn parse_allowed_crates(text: &str) -> BTreeSet<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_string)
+        .collect()
 }
 
 fn parse_tree_rows(stdout: &str) -> Result<BTreeSet<(String, String)>, String> {
@@ -419,7 +339,8 @@ fn verify_crate_lists(
     }
     for row @ (pkg, lic) in all_crates {
         let formatted = format!("{pkg}|{lic}");
-        if !own_members.contains(row) && !allowed.contains(&formatted) {
+        let pkg_base = pkg.strip_suffix(" (proc-macro)").unwrap_or(pkg);
+        if !own_members.contains(row) && (pkg_base.contains('(') || !allowed.contains(&formatted)) {
             findings.push(format!("unapproved crate: {formatted}"));
         }
     }
@@ -458,37 +379,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn allow_list_parser_accepts_registry_rows_and_rejects_bad_sources() {
-        let ok = "\
-# comment
-serde v1.0.219|MIT OR Apache-2.0
-serde_derive v1.0.219 (proc-macro)|MIT OR Apache-2.0
-r-efi v5.2.0|MIT OR Apache-2.0 OR LGPL-2.1-or-later
-";
-        let parsed = parse_allowed_crates(ok).expect("valid allow-list");
-        assert_eq!(parsed.len(), 3);
-        assert!(parsed.contains("serde v1.0.219|MIT OR Apache-2.0"));
-
-        for bad in [
-            "helper v0.1.0 (/tmp/vendor/helper)|MIT",
-            "helper v0.1.0 (https://example.com/repo.git#abc)|MIT",
-            "helper v0.1.0 (proc-macro) (/tmp/pm)|MIT",
-            "empty-lic v0.1.0|",
-            "no-pipe-row",
-            "serde v1.0.219|MIT (*)",
-            "serde 1.0.219|MIT",
-            "serde v|MIT",
-            "serde vgarbage|MIT",
-            "serde v1.0.0-|MIT",
-        ] {
-            assert!(
-                parse_allowed_crates(bad).is_err(),
-                "expected rejection for {bad:?}"
-            );
-        }
-    }
-
-    #[test]
     fn verify_crate_lists_enforces_exact_match_license_paths_and_dedupe_normalization() {
         let root = Path::new("/repo");
         let own = parse_tree_rows(
@@ -502,13 +392,14 @@ r-efi v5.2.0|MIT OR Apache-2.0 OR LGPL-2.1-or-later
              r-efi v5.2.0\tMIT OR Apache-2.0 OR LGPL-2.1-or-later\t (*)\n",
         )
         .unwrap();
-        let allowed =
-            parse_allowed_crates("r-efi v5.2.0|MIT OR Apache-2.0 OR LGPL-2.1-or-later\n").unwrap();
+        let allowed = parse_allowed_crates(
+            "# comment\nr-efi v5.2.0|MIT OR Apache-2.0 OR LGPL-2.1-or-later\n",
+        );
         let mut findings = Vec::new();
         verify_crate_lists(root, &own, &all, &allowed, &mut findings);
         assert!(findings.is_empty(), "findings={findings:?}");
 
-        let changed_lic = parse_allowed_crates("r-efi v5.2.0|MIT\n").unwrap();
+        let changed_lic = parse_allowed_crates("r-efi v5.2.0|MIT\n");
         let mut lic_findings = Vec::new();
         verify_crate_lists(root, &own, &all, &changed_lic, &mut lic_findings);
         assert_eq!(lic_findings.len(), 1);
@@ -552,5 +443,55 @@ r-efi v5.2.0|MIT OR Apache-2.0 OR LGPL-2.1-or-later
         );
         assert_eq!(venv_findings.len(), 1);
         assert!(venv_findings[0].contains("skipped directory '.venv'"));
+    }
+
+    #[test]
+    fn malformed_allow_list_rows_never_match_and_still_refuse() {
+        let root = Path::new("/repo");
+        let own = parse_tree_rows(
+            "heliopause-fs v0.1.0 (/repo/crates/heliopause-fs)\tApache-2.0\t\n\
+             xtask v0.1.0 (/repo/xtask)\tApache-2.0\t\n",
+        )
+        .unwrap();
+        let all = parse_tree_rows(
+            "heliopause-fs v0.1.0 (/repo/crates/heliopause-fs)\tApache-2.0\t\n\
+             xtask v0.1.0 (/repo/xtask)\tApache-2.0\t\n\
+             r-efi v5.2.0\tMIT OR Apache-2.0\t\n\
+             helper v0.1.0 (/tmp/vendor/helper)\tMIT\t\n",
+        )
+        .unwrap();
+        let allowed = parse_allowed_crates(
+            "# comment\n\
+             r-efi 5.2.0|MIT OR Apache-2.0\n\
+             r-efi v5.2.0|MIT OR Apache-2.0 (*)\n\
+             helper v0.1.0 (/tmp/vendor/helper)|MIT\n\
+             no-pipe-row\n",
+        );
+        let mut findings = Vec::new();
+        verify_crate_lists(root, &own, &all, &allowed, &mut findings);
+        assert_eq!(findings.len(), 2, "findings={findings:?}");
+        assert!(findings
+            .iter()
+            .any(|f| f.contains("unapproved crate: r-efi v5.2.0|MIT OR Apache-2.0")));
+        assert!(findings
+            .iter()
+            .any(|f| f.contains("unapproved crate: helper v0.1.0 (/tmp/vendor/helper)|MIT")));
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let missing_dir = env::temp_dir().join(format!(
+            "hp-fs-guard-missing-allow-list-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir(&missing_dir).expect("create fresh temp dir");
+        fs::create_dir(missing_dir.join("xtask")).expect("create temp xtask dir");
+        let Err(err) = load_allowed_crates(&missing_dir) else {
+            let _ = fs::remove_dir_all(&missing_dir);
+            panic!("missing allow-list must fail");
+        };
+        let _ = fs::remove_dir_all(&missing_dir);
+        assert!(err.contains("xtask/fs_guard_crates.txt"), "err={err}");
     }
 }
