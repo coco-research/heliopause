@@ -400,6 +400,23 @@
 .hp .skel-col { display: grid; gap: 8px; }
 .hp .skel-rows { display: grid; gap: 14px; padding-top: 16px; }
 
+/* Restore tabular numerals after rules that use the font shorthand. */
+.hp .rail-foot .a,
+.hp .ph h1,
+.hp .eyebrow,
+.hp .ph .sub,
+.hp .live,
+.hp .sec-h h2,
+.hp .sec-h h2 .c,
+.hp .repo,
+.hp .ask h3,
+.hp .tool .meta,
+.hp .wire .lbl,
+.hp .msg .t,
+.hp .compose .count {
+  font-variant-numeric: tabular-nums;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hp .live::before, .hp .wire .ln i { animation: none; }
 }
