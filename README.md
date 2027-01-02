@@ -77,7 +77,7 @@ python3 -B -m atlas doctor
 
 `hooks: not connected` and `memory: not included in this build` are expected in this version. The plugin carries the hook.
 
-On a managed computer, read option 1 in [INSTALL.md](INSTALL.md) first (release zips for this version are not published on GitHub Releases yet).
+On a managed computer, read option 1 in [INSTALL.md](INSTALL.md) first: open <https://github.com/coco-research/heliopause/releases>, and if `v1.0.1` is listed with its four files, verify them with `SECURITY.md` before unzipping into `~/heliopause-v1.0.1/`; if not listed yet, stop and wait.
 
 ## What it reads and writes
 

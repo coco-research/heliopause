@@ -14,7 +14,13 @@ All notable changes to Heliopause are documented in this file.
 - Add `heliopause loop` (`init`, `seal`, `score`, `found`, `run`) local held-out scoring and evidence commands.
 - Add initial zero-dependency Rust `crates/heliopause-fs` workspace crate (fail-closed `openat`/`O_NOFOLLOW` filesystem boundary, path resolution, and credential scrubbing) alongside the Python runtime.
 - Distinguish a running server with no attached lab folder from a stopped server on the Now view, require check-in cards for seat status (`No check-in yet`), and support optional read-only message snapshots.
-- Use exact `"Nothing connected yet"` empty-state copy with a `"Connect a tool"` action on the Now view (`#60`).
+- Use exact `"Nothing connected yet"` empty-state copy with a `"Connect a tool"` action on the Now view.
+- Correct documented lab and config paths (`~/heliopause-lab`, `~/.heliopause`), current view names, install confirmation notes, and non-clobbering managed-machine profile setup (`set -C`).
+- Clarify that `plugin install --host claude` writes nothing before confirmation.
+- Keep tightening remaining lab and project folder permissions even when one entry fails.
+- Share the start-command builder across views with quoted folder paths.
+- Refine status counts and controls for a calmer layout.
+- Exclude Rust workspace files from Python release zips.
 
 ## 1.0.0
 
