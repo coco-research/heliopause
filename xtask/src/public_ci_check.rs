@@ -691,6 +691,9 @@ fn check_single_line_balanced(rest: &str, display_path: &str) -> Result<(), Stri
             None => match b {
                 b'#' if idx == 0 || matches!(bytes[idx - 1], b' ' | b'\t') => break,
                 b' ' | b'\t' => {}
+                b'?' if at_val_start
+                    && !brackets.is_empty()
+                    && matches!(bytes.get(idx + 1).copied(), None | Some(b' ' | b'\t')) => {}
                 b'&' | b'!' if at_val_start => {
                     while idx + 1 < bytes.len()
                         && !matches!(

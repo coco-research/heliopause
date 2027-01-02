@@ -67,6 +67,8 @@ const REJECT_CASES: &[(&str, &str)] = &[
     ("comment-after-dash", "jobs:\n  t:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n        include:\n          -   # target: extra\n            os: private-runner\n"),
     ("include-only-missing-os", "jobs:\n  t:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n          - name: extra\n"),
     ("partial-include-other-axis", "jobs:\n  t:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        version: [1, 2]\n        include:\n          - version: 1\n            os: ubuntu-latest\n"),
+    ("job-named-runs-on", "jobs:\n  runs-on:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"),
+    ("flow-explicit-key-quote", "jobs:\n  t:\n    env: { ? \"KEY }\nx: y\n    \"\n    runs-on: private-runner\n"),
 ];
 
 const ACCEPT_CASES: &[(&str, &str)] = &[
@@ -74,7 +76,6 @@ const ACCEPT_CASES: &[(&str, &str)] = &[
     ("strat-first", "jobs:\n  t:\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    runs-on: ${{ matrix.os }}\n"),
     ("block-scalar-run", "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          { echo result=ok; } >> \"$GITHUB_OUTPUT\"\n"),
     ("include-sibling", "jobs:\n  t:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n        include:\n          - os: ubuntu-latest\n            toolchain: stable\n"),
-    ("job-named-runs-on", "jobs:\n  runs-on:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"),
     ("input-named-runs-on", "on:\n  workflow_dispatch:\n    inputs:\n      runs-on:\n        type: string\njobs:\n  t:\n    runs-on: ubuntu-latest\n"),
     ("bom-hosted", "\u{feff}jobs:\n  t:\n    runs-on: ubuntu-latest\n"),
     ("env-strategy", "jobs:\n  t:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    env:\n      STRATEGY: fast\n"),
@@ -144,7 +145,12 @@ fn assert_code(name: &str, out: &Output, expected: i32, needle: &str) {
 fn yaml_regression_matrix_reject_and_accept_cases() {
     for &(name, ci) in REJECT_CASES {
         let tree = TempTree::with_ci(name, ci.as_bytes());
-        assert_code(name, &check_tree(&tree.root), 3, "STOP:");
+        let needle = if name == "job-named-runs-on" {
+            "unexpected runs-on key after jobs"
+        } else {
+            "STOP:"
+        };
+        assert_code(name, &check_tree(&tree.root), 3, needle);
     }
     for &(name, ci) in ACCEPT_CASES {
         let tree = TempTree::with_ci(name, ci.as_bytes());
