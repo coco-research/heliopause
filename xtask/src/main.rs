@@ -5,6 +5,7 @@
 //! the Rust rewrite reaches full parity and the legacy scripts are retired.
 
 #[allow(dead_code)]
+pub(crate) mod fs_guard_manifest;
 pub(crate) mod fs_guard_toml;
 
 use std::env;

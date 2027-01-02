@@ -66,7 +66,7 @@ impl Schema {
             return Err(format!("duplicate table '{}'", path.join(".")));
         }
         self.check_ancestors(0, path)?;
-        if is_array {
+        if is_array && !self.array_tables.insert(path.to_vec()) {
             for set in [
                 &mut self.explicit_tables,
                 &mut self.implicit_tables,
@@ -321,6 +321,9 @@ impl<'a> Parser<'a> {
             .chars()
             .next()
             .ok_or_else(|| "unexpected end of input".to_string())?;
+        if ch.is_ascii_control() && ch != '\t' {
+            return Err(format!("unescaped control character U+{:04X}", ch as u32));
+        }
         self.pos += ch.len_utf8();
         Ok(ch)
     }
@@ -376,7 +379,9 @@ impl<'a> Parser<'a> {
                 };
                 Ok(TomlValue::Str(s))
             }
+            Some(b'{') if depth >= MAX_NESTING_DEPTH => Err("TOML nesting too deep".into()),
             Some(b'{') => self.parse_inline_table(depth + 1),
+            Some(b'[') if depth >= MAX_NESTING_DEPTH => Err("TOML nesting too deep".into()),
             Some(b'[') => self.parse_array(depth + 1),
             Some(b) if is_bare_value_byte(b) => {
                 let start = self.pos;
@@ -517,10 +522,16 @@ fn is_valid_date(s: &str) -> bool {
     (1..=max_day).contains(&day)
 }
 
-fn is_valid_time(s: &str) -> bool {
+fn is_valid_time(s: &str, allow_offset: bool) -> bool {
     let clock = if let Some(stripped) = s.strip_suffix(['Z', 'z']) {
+        if !allow_offset {
+            return false;
+        }
         stripped
     } else if let Some(pos) = s.rfind(['+', '-']) {
+        if !allow_offset {
+            return false;
+        }
         let off = &s[pos + 1..];
         if !matches_pattern(off, "dd:dd") {
             return false;
@@ -537,7 +548,8 @@ fn is_valid_time(s: &str) -> bool {
     let (hms, frac) = clock
         .split_once('.')
         .map_or((clock, None), |(l, r)| (l, Some(r)));
-    let hms_ok = matches_pattern(hms, "dd:dd") || matches_pattern(hms, "dd:dd:dd");
+    let hms_ok =
+        matches_pattern(hms, "dd:dd:dd") || (frac.is_none() && matches_pattern(hms, "dd:dd"));
     if !hms_ok || frac.is_some_and(|f| f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit())) {
         return false;
     }
@@ -580,10 +592,10 @@ fn validate_bare_scalar(raw: &str) -> Result<TomlValue, String> {
         _ => {}
     }
     let is_dt = is_valid_date(raw)
-        || is_valid_time(raw)
+        || is_valid_time(raw, false)
         || raw
             .split_once(['T', 't', ' '])
-            .is_some_and(|(d, t)| is_valid_date(d) && is_valid_time(t));
+            .is_some_and(|(d, t)| is_valid_date(d) && is_valid_time(t, true));
     if is_dt || is_toml_number(raw) {
         Ok(TomlValue::Scalar)
     } else {
@@ -598,15 +610,29 @@ pub(crate) fn parse_toml(bytes: &[u8]) -> ParsedToml {
         entries: Vec::new(),
         error: None,
     };
-    let Ok(src) = std::str::from_utf8(bytes) else {
-        out.error = Some((1, "invalid UTF-8".into()));
-        return out;
+    let utf8_bad = std::str::from_utf8(bytes)
+        .err()
+        .map(|err| (err.valid_up_to(), "invalid UTF-8"));
+    let nul_bad = bytes
+        .iter()
+        .position(|&b| b == 0)
+        .map(|pos| (pos, "NUL byte"));
+    let bad = match (utf8_bad, nul_bad) {
+        (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+        (a, b) => a.or(b),
     };
-    if let Some(nul_pos) = bytes.iter().position(|&b| b == 0) {
-        let line = bytes[..nul_pos].iter().filter(|&&b| b == b'\n').count() + 1;
-        out.error = Some((line, "NUL byte".into()));
-        return out;
-    }
+    let (src, bad_info) = match bad {
+        Some((bad_pos, msg)) => {
+            let line_start = bytes[..bad_pos]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |idx| idx + 1);
+            let line_num = bytes[..bad_pos].iter().filter(|&&b| b == b'\n').count() + 1;
+            let prefix = std::str::from_utf8(&bytes[..line_start]).unwrap_or("");
+            (prefix, Some((line_num, msg.to_string())))
+        }
+        None => (std::str::from_utf8(bytes).unwrap_or(""), None),
+    };
 
     let mut parser = Parser::new(src);
     let mut schema = Schema::default();
@@ -649,6 +675,9 @@ pub(crate) fn parse_toml(bytes: &[u8]) -> ParsedToml {
         }
     }
 
+    if out.error.is_none() {
+        out.error = bad_info;
+    }
     out
 }
 
@@ -716,14 +745,21 @@ children = []
         assert!(parsed.error.is_some());
         assert_eq!(parsed.entries.len(), 1);
         assert_eq!(parsed.entries[0].path, ["dependencies", "serde"]);
+
+        let partial_utf8 = b"[dependencies]\nserde = \"1\"\n\xff\xfe\n";
+        let parsed = parse_toml(partial_utf8);
+        assert_eq!(parsed.entries.len(), 1);
+        assert_eq!(parsed.error, Some((3, "invalid UTF-8".into())));
     }
 
     #[test]
     fn enforces_path_depth_array_conflicts_dotted_conflicts_and_inline_schemas() {
         let dotted_101 = format!("{}a = 1\n", "a.".repeat(100));
         let deep_array = format!("items = {}1{}\n", "[".repeat(66), "]".repeat(66));
+        let empty_nested = format!("items = {}{}\n", "[".repeat(65), "]".repeat(65));
         assert_err(dotted_101.as_bytes(), "nesting too deep");
         assert_err(deep_array.as_bytes(), "nesting too deep");
+        assert_err(empty_nested.as_bytes(), "nesting too deep");
         assert_eq!(MAX_NESTING_DEPTH, 64);
 
         assert_err(
@@ -767,6 +803,11 @@ children = []
             (b"a = 2027-01-02T10:00:00+25:00\n", "invalid bare value"),
             (b"a = 2027-01-02T10:00:00+05:60\n", "invalid bare value"),
             (b"a = 2027-01-02T10:00:61\n", "invalid bare value"),
+            (b"a = \"\x1b\"\n", "unescaped control"),
+            (b"a = \"\x7f\"\n", "unescaped control"),
+            (b"t = 12:34:56Z\n", "invalid bare value"),
+            (b"t = 12:34:56+05:00\n", "invalid bare value"),
+            (b"t = 12:34.5\n", "invalid bare value"),
         ];
         for (bytes, expected) in cases {
             assert_err(bytes, expected);
