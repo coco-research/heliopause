@@ -2,7 +2,9 @@
 //! Workspace maintenance commands for Heliopause (`xtask`).
 //!
 //! Each subcommand lives in its own module so follow-up waves add commands
-//! beside existing shell scripts until the shell copies are retired in `R7a`.
+//! beside existing shell scripts until full parity allows retiring them.
+
+mod public_ci_check;
 
 use std::env;
 use std::ffi::OsString;
@@ -12,22 +14,27 @@ use std::process::ExitCode;
 const HELP_TEXT: &str = "\
 usage: cargo xtask <command> [args...]
 
+commands:
+  public-ci-check <tree>  Verify workflows use GitHub-hosted runners only.
+                          Replaces scripts/public-ci-check.sh once full parity passes.
+
 options:
-  -h, --help    Show this help text.
+  -h, --help              Show this help text.
 ";
 
-fn write_stdout(message: &str) {
+pub(crate) fn write_stdout(message: &str) {
     let mut out = io::stdout().lock();
     let _ = writeln!(out, "{message}");
 }
 
-fn write_stderr(message: &str) {
+pub(crate) fn write_stderr(message: &str) {
     let mut err = io::stderr().lock();
     let _ = writeln!(err, "{message}");
 }
 
 fn dispatch(args: &[OsString]) -> ExitCode {
     match args.first().and_then(|arg| arg.to_str()) {
+        Some("public-ci-check") => public_ci_check::run(&args[1..]),
         Some("--help") | Some("-h") => {
             write_stdout(HELP_TEXT.trim_end());
             ExitCode::SUCCESS
