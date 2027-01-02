@@ -29,19 +29,22 @@ pub(crate) fn skip_angles(tokens: &[Token<'_>], idx: &mut usize) -> bool {
     if tok_at(tokens, *idx) != Some(Tok::LAngle) {
         return false;
     }
-    let (mut depth, mut brace_depth) = (0usize, 0usize);
+    let (mut depth, mut brace_depth, mut delim_depth) = (0usize, 0usize, 0usize);
     while let Some(tok) = tok_at(tokens, *idx) {
         match tok {
             Tok::LBrace => brace_depth += 1,
             Tok::RBrace if brace_depth > 0 => brace_depth -= 1,
             Tok::RBrace => return false,
-            Tok::Semi if brace_depth == 0 => return false,
-            Tok::LAngle if brace_depth == 0 => depth += 1,
-            Tok::RAngle if brace_depth == 0 && depth > 0 => depth -= 1,
+            Tok::LParen | Tok::LBracket if brace_depth == 0 => delim_depth += 1,
+            Tok::RParen | Tok::RBracket if brace_depth == 0 && delim_depth > 0 => delim_depth -= 1,
+            Tok::RParen | Tok::RBracket if brace_depth == 0 => return false,
+            Tok::Semi if brace_depth == 0 && delim_depth == 0 => return false,
+            Tok::LAngle if brace_depth == 0 && delim_depth == 0 => depth += 1,
+            Tok::RAngle if brace_depth == 0 && delim_depth == 0 && depth > 0 => depth -= 1,
             _ => {}
         }
         *idx += 1;
-        if depth == 0 && brace_depth == 0 {
+        if depth == 0 && brace_depth == 0 && delim_depth == 0 {
             return true;
         }
     }
@@ -252,7 +255,12 @@ mod tests {
         assert!(skip_angles(&nested, &mut nidx));
         assert_eq!(tok_at(&nested, nidx), Some(Tok::Semi));
 
-        let bad_cases = [b"<T;>" as &[u8], b"<T }", b"<T", b"T>"];
+        let array_fn = tokenize(b"<fn() -> [u8; 1]>::call");
+        let mut aidx = 0;
+        assert!(skip_angles(&array_fn, &mut aidx));
+        assert_eq!(tok_at(&array_fn, aidx), Some(Tok::Colons));
+
+        let bad_cases = [b"<T;>" as &[u8], b"<T }", b"<T", b"T>", b"<T)]>"];
         for src in bad_cases {
             let toks = tokenize(src);
             let mut j = 0;

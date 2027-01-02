@@ -22,8 +22,13 @@ pub(crate) enum Tok<'a> {
     Comma,
     LBrace,
     RBrace,
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
     LAngle,
     RAngle,
+    Arrow,
     Eq,
     Star,
     Other,
@@ -233,11 +238,20 @@ pub(crate) fn tokenize(src: &[u8]) -> Vec<Token<'_>> {
             i = end;
             continue;
         }
+        if b == b'-' && src.get(i + 1) == Some(&b'>') {
+            tokens.push(Token(Tok::Arrow, line));
+            i += 2;
+            continue;
+        }
         let kind = match b {
             b';' => Tok::Semi,
             b',' => Tok::Comma,
             b'{' => Tok::LBrace,
             b'}' => Tok::RBrace,
+            b'(' => Tok::LParen,
+            b')' => Tok::RParen,
+            b'[' => Tok::LBracket,
+            b']' => Tok::RBracket,
             b'<' => Tok::LAngle,
             b'>' => Tok::RAngle,
             b'=' => Tok::Eq,
@@ -293,6 +307,20 @@ mod tests {
         assert_eq!(Tok::Colons.ident_bytes(), None);
         assert_eq!(tok_at(&toks, 0), Some(Tok::Ident(b"use")));
         assert_eq!(tok_at(&toks, 999), None);
+        assert_eq!(
+            kinds(b"([u8; 1]) -> T"),
+            vec![
+                Tok::LParen,
+                Tok::LBracket,
+                Tok::Ident(b"u8"),
+                Tok::Semi,
+                Tok::Other,
+                Tok::RBracket,
+                Tok::RParen,
+                Tok::Arrow,
+                Tok::Ident(b"T"),
+            ]
+        );
     }
 
     #[test]
