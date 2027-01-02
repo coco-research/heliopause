@@ -1,27 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Workspace maintenance commands for Heliopause (`xtask`).
 //!
-//! Each subcommand lives in its own module so follow-up waves add commands
-//! beside existing shell scripts until the shell copies are retired in `R7a`.
+//! Each subcommand lives in its own module so new commands sit beside
+//! existing shell scripts until the Rust rewrite reaches full parity
+//! and legacy scripts are retired.
+
+mod stranger_test;
 
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::process::ExitCode;
 
 const HELP_TEXT: &str = "\
 usage: cargo xtask <command> [args...]
 
+commands:
+  stranger-snapshot  Snapshot and diff a HOME tree with SHA-256 digests
+                     (replaces scripts/stranger-test.sh snapshot/diff until retired).
+
 options:
-  -h, --help    Show this help text.
+  -h, --help         Show this help text.
 ";
+
+#[cfg(unix)]
+pub(crate) fn path_bytes(raw: &OsStr) -> &[u8] {
+    use std::os::unix::ffi::OsStrExt;
+    raw.as_bytes()
+}
+
+#[cfg(not(unix))]
+pub(crate) fn path_bytes(raw: &OsStr) -> &[u8] {
+    raw.as_encoded_bytes()
+}
+
+pub(crate) fn write_stdout_bytes(bytes: &[u8]) -> io::Result<bool> {
+    let mut out = io::stdout().lock();
+    match out.write_all(bytes) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(false),
+        Err(err) => Err(err),
+    }
+}
 
 fn write_stdout(message: &str) {
     let mut out = io::stdout().lock();
     let _ = writeln!(out, "{message}");
 }
 
-fn write_stderr(message: &str) {
+pub(crate) fn write_stderr(message: &str) {
     let mut err = io::stderr().lock();
     let _ = writeln!(err, "{message}");
 }
@@ -32,6 +59,7 @@ fn dispatch(args: &[OsString]) -> ExitCode {
             write_stdout(HELP_TEXT.trim_end());
             ExitCode::SUCCESS
         }
+        Some("stranger-snapshot") => stranger_test::run(&args[1..]),
         None | Some(_) => {
             write_stderr(HELP_TEXT.trim_end());
             ExitCode::from(2)
