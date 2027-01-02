@@ -232,6 +232,24 @@ def test_repo_workflows_would_be_stopped() -> None:
     assert "self-hosted" in result.stderr
 
 
+def _e2e_job(text: str) -> str:
+    assert "\n  e2e:\n" in text
+    tail = text.split("\n  e2e:\n", 1)[1]
+    return re.split(r"\n  [A-Za-z0-9_-]+:\n", tail, maxsplit=1)[0]
+
+
+def _job_env_pins(header: str) -> dict[str, str]:
+    match = re.search(r"^    env:\n((?:      .+\n?)+)", header, flags=re.MULTILINE)
+    if not match:
+        return {}
+    pins: dict[str, str] = {}
+    for line in match.group(1).splitlines():
+        entry = re.match(r"      ([A-Z0-9_]+):\s*['\"]?([^'\"\s#]+)['\"]?(?:\s+#.*)?$", line)
+        if entry:
+            pins[entry.group(1)] = entry.group(2)
+    return pins
+
+
 def test_repo_ci_has_cached_e2e_job_and_pinned_shas() -> None:
     text = REPO_CI.read_text(encoding="utf-8")
     assert run(str(REPO_ROOT)).returncode == 0
@@ -240,15 +258,47 @@ def test_repo_ci_has_cached_e2e_job_and_pinned_shas() -> None:
     for ref in uses:
         assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", ref), f"unpinned action ref: {ref}"
 
-    assert "\n  e2e:\n" in text
-    e2e = text.split("\n  e2e:\n", 1)[1]
+    e2e = _e2e_job(text)
     assert 'python-version: "3.13"' in e2e
-    assert "pytest==9.0.2" in e2e
-    assert "playwright==1.59.0" in e2e
+    assert (
+        'python -m pip install "pytest==${PYTEST_VERSION}" "playwright==${PLAYWRIGHT_VERSION}"'
+        in e2e
+    )
     assert "path: ~/.cache/pip" in e2e
+    assert (
+        "key: ${{ runner.os }}-pip-e2e-pytest${{ env.PYTEST_VERSION }}-playwright${{ env.PLAYWRIGHT_VERSION }}"
+        in e2e
+    )
     assert "path: ~/.cache/ms-playwright" in e2e
-    assert "key: ${{ runner.os }}-playwright-1.59.0" in e2e
+    assert "key: ${{ runner.os }}-playwright-${{ env.PLAYWRIGHT_VERSION }}" in e2e
     assert "python -m playwright install-deps chromium" in e2e
     assert "python -m playwright install --with-deps chromium" in e2e
     assert "cache-hit == 'true'" in e2e
     assert "cache-hit != 'true'" in e2e
+
+
+def test_repo_ci_e2e_derives_cache_keys_and_install_from_env_pins() -> None:
+    e2e = _e2e_job(REPO_CI.read_text(encoding="utf-8"))
+    assert "\n    steps:\n" in e2e
+    header, steps = e2e.split("\n    steps:\n", 1)
+    pins = _job_env_pins(header)
+
+    assert "PYTEST_VERSION" in pins
+    assert "PLAYWRIGHT_VERSION" in pins
+
+    for name in ("PYTEST_VERSION", "PLAYWRIGHT_VERSION"):
+        version = pins[name]
+        assert re.fullmatch(r"\d+\.\d+(?:\.\d+)*", version), f"bad {name}: {version!r}"
+        pattern = rf"(?<![\d.]){re.escape(version)}(?![\d.])"
+        assert not re.search(pattern, steps), f"{name}={version} duplicated in e2e steps"
+        assert len(re.findall(pattern, e2e)) == 1, f"{name}={version} must appear once in e2e"
+
+    assert (
+        "key: ${{ runner.os }}-pip-e2e-pytest${{ env.PYTEST_VERSION }}-playwright${{ env.PLAYWRIGHT_VERSION }}"
+        in steps
+    )
+    assert "key: ${{ runner.os }}-playwright-${{ env.PLAYWRIGHT_VERSION }}" in steps
+    assert (
+        'python -m pip install "pytest==${PYTEST_VERSION}" "playwright==${PLAYWRIGHT_VERSION}"'
+        in steps
+    )
