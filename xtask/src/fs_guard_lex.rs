@@ -24,6 +24,12 @@ pub(crate) enum Tok<'a> {
     RBrace,
     LAngle,
     RAngle,
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
+    Hash,
+    Arrow,
     Eq,
     Star,
     Other,
@@ -219,6 +225,11 @@ pub(crate) fn tokenize(src: &[u8]) -> Vec<Token<'_>> {
             i += 2;
             continue;
         }
+        if matches!(b, b'-' | b'=') && src.get(i + 1) == Some(&b'>') {
+            tokens.push(Token(Tok::Arrow, line));
+            i += 2;
+            continue;
+        }
         if b == b'r' && src.get(i + 1) == Some(&b'#') {
             if let Some(len) = ident_char_len(src, i + 2, true) {
                 let end = read_ident_end(src, i + 2 + len);
@@ -240,6 +251,11 @@ pub(crate) fn tokenize(src: &[u8]) -> Vec<Token<'_>> {
             b'}' => Tok::RBrace,
             b'<' => Tok::LAngle,
             b'>' => Tok::RAngle,
+            b'(' => Tok::LParen,
+            b')' => Tok::RParen,
+            b'[' => Tok::LBracket,
+            b']' => Tok::RBracket,
+            b'#' => Tok::Hash,
             b'=' => Tok::Eq,
             b'*' => Tok::Star,
             _ => Tok::Other,
@@ -355,5 +371,41 @@ fn f<'a>(p: &'a str) {
         let tail = tokenize(&huge);
         assert!(tail.iter().any(|t| t.0 == Tok::Ident(b"create")));
         assert_eq!(tail.last().map(|t| t.1), Some(54_001));
+    }
+
+    #[test]
+    fn emits_parens_brackets_hash_and_both_arrows() {
+        let ks = kinds(b"#[cfg(x)] fn f() -> [u8; 4] { match 0 { _ => 1 } }");
+        assert_eq!(
+            ks,
+            vec![
+                Tok::Hash,
+                Tok::LBracket,
+                Tok::Ident(b"cfg"),
+                Tok::LParen,
+                Tok::Ident(b"x"),
+                Tok::RParen,
+                Tok::RBracket,
+                Tok::Ident(b"fn"),
+                Tok::Ident(b"f"),
+                Tok::LParen,
+                Tok::RParen,
+                Tok::Arrow,
+                Tok::LBracket,
+                Tok::Ident(b"u8"),
+                Tok::Semi,
+                Tok::Other,
+                Tok::RBracket,
+                Tok::LBrace,
+                Tok::Ident(b"match"),
+                Tok::Other,
+                Tok::LBrace,
+                Tok::Ident(b"_"),
+                Tok::Arrow,
+                Tok::Other,
+                Tok::RBrace,
+                Tok::RBrace,
+            ]
+        );
     }
 }
