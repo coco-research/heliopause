@@ -18,11 +18,12 @@ from atlas.roles import new_message, send
 
 ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / "tests" / "fixtures" / "copy" / "install-commands.md"
+APP = ROOT / "atlas" / "static" / "app.js"
 NOW = ROOT / "atlas" / "static" / "views" / "now.js"
 WELCOME = ROOT / "atlas" / "static" / "views" / "welcome.js"
 BARE = re.compile(r"\bheliopause (up|report|doctor|approve)\b")
 BARE_NO_UP = re.compile(r"\bheliopause (report|doctor|approve)\b")
-_LAUNCHER_UP_FILES = {"atlas/static/views/now.js", "atlas/static/views/welcome.js"}
+_LAUNCHER_UP_FILES = {"atlas/static/app.js"}
 _INSTALL = (
     "cd ~/Heliopause && python3 -B -m atlas up",
     "cd ~/Heliopause && python3 -B -m atlas doctor",
@@ -122,9 +123,11 @@ var sandbox = {
   JSON: JSON,
   Object: Object
 };
+sandbox.location = { port: "", protocol: "http:", hash: "" };
 sandbox.HP = { views: {} };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), sandbox, { filename: "app.js" });
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), sandbox, { filename: "now.js" });
 
 function flush() {
@@ -301,7 +304,7 @@ def test_no_bare_heliopause_command() -> None:
 def test_offline_banner_copies_the_shown_up_line() -> None:
     up = _lines()[0]
     proc = subprocess.run(
-        ["node", "-e", _BANNER, str(NOW)],
+        ["node", "-e", _BANNER, str(NOW), str(APP)],
         capture_output=True, text=True, timeout=30,
     )
     assert proc.returncode == 0, proc.stderr + proc.stdout
@@ -388,7 +391,7 @@ def test_report_command_marks_the_job_done(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_offline_banner_keeps_non_default_port_and_lab() -> None:
-    proc = subprocess.run(["node", "-e", _BANNER, str(NOW)], capture_output=True, text=True, timeout=30)
+    proc = subprocess.run(["node", "-e", _BANNER, str(NOW), str(APP)], capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr + proc.stdout
     out = json.loads(proc.stdout)
     assert out["custom"]["chip"] == "cd ~/Heliopause && python3 -B -m atlas up --port 4311 --lab X"
@@ -417,6 +420,7 @@ N.prototype.setAttribute=function(k,v){this.attrs[k]=String(v);};
 N.prototype.addEventListener=function(t,f){(this.listeners[t]=this.listeners[t]||[]).push(f);};
 var sb={document:{createElement:function(t){return new N(t);},createTextNode:function(t){var n=new N("#text");n._t=String(t);return n;},querySelector:function(){return null;},head:new N("head")},location:{hash:"#/welcome"},HP:{views:{}},Promise:Promise};
 sb.window=sb; vm.createContext(sb);
+vm.runInContext(fs.readFileSync(process.argv[2],"utf8"),sb,{filename:"app.js"});
 vm.runInContext(fs.readFileSync(process.argv[1],"utf8"),sb,{filename:"welcome.js"});
 function flush(){return new Promise(function(r){setImmediate(r);});}
 async function run(nowResp){var r=new N("div");sb.HP.views.welcome.render(r,nowResp===undefined?{}:{api:function(){return Promise.resolve(nowResp);}});await flush();return r.textContent;}
@@ -428,7 +432,7 @@ async function run(nowResp){var r=new N("div");sb.HP.views.welcome.render(r,nowR
   }));
 })();
 """
-    proc = subprocess.run(["node", "-e", script, str(WELCOME)], capture_output=True, text=True, timeout=30)
+    proc = subprocess.run(["node", "-e", script, str(WELCOME), str(APP)], capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr + proc.stdout
     out = json.loads(proc.stdout)
     assert "You started this with heliopause up." in out["noData"]
