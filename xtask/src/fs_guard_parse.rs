@@ -4,6 +4,13 @@
 //! Parses balanced angle-bracket groups (including const-generic `{ ... }`
 //! blocks), generic type parameter names, qualified paths, `use` trees, and
 //! simple `type` aliases without depending on scope resolution.
+//!
+//! Known limit: `parse_type_alias` only resolves bare (optionally
+//! parenthesized) path targets; non-path targets such as references (`&T`),
+//! tuples (`(A, B)`), trait objects (`dyn Trait`), and qualified projections
+//! (`<T as X>::Y`) return `None` (so their tokens remain directly scanned for
+//! forbidden symbols, while indirect method resolution through the alias name
+//! is not followed).
 
 use crate::fs_guard_lex::{tok_at, Tok, Token};
 
@@ -29,22 +36,34 @@ pub(crate) fn skip_angles(tokens: &[Token<'_>], idx: &mut usize) -> bool {
     if tok_at(tokens, *idx) != Some(Tok::LAngle) {
         return false;
     }
-    let (mut depth, mut brace_depth, mut delim_depth) = (0usize, 0usize, 0usize);
+    let (mut depth, mut brace_depth, mut paren_depth, mut bracket_depth) =
+        (0usize, 0usize, 0usize, 0usize);
     while let Some(tok) = tok_at(tokens, *idx) {
         match tok {
             Tok::LBrace => brace_depth += 1,
             Tok::RBrace if brace_depth > 0 => brace_depth -= 1,
             Tok::RBrace => return false,
-            Tok::LParen | Tok::LBracket if brace_depth == 0 => delim_depth += 1,
-            Tok::RParen | Tok::RBracket if brace_depth == 0 && delim_depth > 0 => delim_depth -= 1,
-            Tok::RParen | Tok::RBracket if brace_depth == 0 => return false,
-            Tok::Semi if brace_depth == 0 && delim_depth == 0 => return false,
-            Tok::LAngle if brace_depth == 0 && delim_depth == 0 => depth += 1,
-            Tok::RAngle if brace_depth == 0 && delim_depth == 0 && depth > 0 => depth -= 1,
+            Tok::LParen if brace_depth == 0 => paren_depth += 1,
+            Tok::RParen if brace_depth == 0 && paren_depth > 0 => paren_depth -= 1,
+            Tok::RParen if brace_depth == 0 => return false,
+            Tok::LBracket if brace_depth == 0 => bracket_depth += 1,
+            Tok::RBracket if brace_depth == 0 && bracket_depth > 0 => bracket_depth -= 1,
+            Tok::RBracket if brace_depth == 0 => return false,
+            Tok::Semi if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 => {
+                return false
+            }
+            Tok::LAngle if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 => {
+                depth += 1;
+            }
+            Tok::RAngle
+                if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 && depth > 0 =>
+            {
+                depth -= 1;
+            }
             _ => {}
         }
         *idx += 1;
-        if depth == 0 && brace_depth == 0 && delim_depth == 0 {
+        if depth == 0 && brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 {
             return true;
         }
     }
@@ -57,28 +76,64 @@ pub(crate) fn parse_generic_params(tokens: &[Token<'_>], start: usize) -> Vec<Se
         return Vec::new();
     }
     let (end, mut params, mut i) = (j - 1, Vec::new(), start + 1);
-    let (mut depth, mut brace_depth, mut take) = (0usize, 0usize, true);
+    let (mut depth, mut brace_depth, mut paren_depth, mut bracket_depth) =
+        (0usize, 0usize, 0usize, 0usize);
+    let mut take = true;
     while i < end {
+        let at_top = depth == 0 && brace_depth == 0 && paren_depth == 0 && bracket_depth == 0;
+        if at_top
+            && take
+            && tokens[i].0 == Tok::Hash
+            && tok_at(tokens, i + 1) == Some(Tok::LBracket)
+        {
+            let (mut attr_brackets, mut attr_braces) = (1usize, 0usize);
+            i += 2;
+            while i < end && attr_brackets > 0 {
+                match tokens[i].0 {
+                    Tok::LBrace => attr_braces += 1,
+                    Tok::RBrace if attr_braces > 0 => attr_braces -= 1,
+                    Tok::LBracket if attr_braces == 0 => attr_brackets += 1,
+                    Tok::RBracket if attr_braces == 0 => attr_brackets -= 1,
+                    _ => {}
+                }
+                i += 1;
+            }
+            continue;
+        }
         match tokens[i].0 {
             Tok::LBrace => {
                 brace_depth += 1;
                 take = false;
             }
             Tok::RBrace if brace_depth > 0 => brace_depth -= 1,
-            Tok::LAngle if brace_depth == 0 => {
+            Tok::LParen if brace_depth == 0 => {
+                paren_depth += 1;
+                take = false;
+            }
+            Tok::RParen if brace_depth == 0 && paren_depth > 0 => paren_depth -= 1,
+            Tok::LBracket if brace_depth == 0 => {
+                bracket_depth += 1;
+                take = false;
+            }
+            Tok::RBracket if brace_depth == 0 && bracket_depth > 0 => bracket_depth -= 1,
+            Tok::LAngle if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 => {
                 depth += 1;
                 take = false;
             }
-            Tok::RAngle if brace_depth == 0 && depth > 0 => depth -= 1,
-            Tok::Comma if depth == 0 && brace_depth == 0 => take = true,
-            Tok::Ident(b"const") if depth == 0 && brace_depth == 0 && take => take = false,
-            Tok::Ident(name) | Tok::RawIdent(name) if depth == 0 && brace_depth == 0 && take => {
+            Tok::RAngle
+                if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 && depth > 0 =>
+            {
+                depth -= 1;
+            }
+            Tok::Comma if at_top => take = true,
+            Tok::Ident(b"const") if at_top && take => take = false,
+            Tok::Ident(name) | Tok::RawIdent(name) if at_top && take => {
                 if name != b"_" {
                     params.push(name.to_vec());
                 }
                 take = false;
             }
-            _ if depth == 0 && brace_depth == 0 && take => take = false,
+            _ if at_top && take => take = false,
             _ => {}
         }
         i += 1;
@@ -131,6 +186,9 @@ pub(crate) fn parse_use(
     leading: bool,
     out: &mut Vec<ParsedUse>,
 ) {
+    let abs = prefix.is_empty() && tok_at(tokens, *idx) == Some(Tok::Colons);
+    *idx += usize::from(abs);
+    let leading = leading || abs;
     let saved = prefix.len();
     while let Some(&Token(kind, line)) = tokens.get(*idx) {
         match kind {
@@ -213,6 +271,11 @@ pub(crate) fn parse_type_alias(tokens: &[Token<'_>], i: usize) -> Option<TypeAli
         return None;
     }
     j += 1;
+    let mut parens = 0usize;
+    while tok_at(tokens, j) == Some(Tok::LParen) {
+        parens += 1;
+        j += 1;
+    }
     let (leading, _, segs) = read_path(tokens, &mut j, &mut angle_ranges)?;
     if tok_at(tokens, j) == Some(Tok::LAngle) {
         let angle_start = j;
@@ -220,6 +283,12 @@ pub(crate) fn parse_type_alias(tokens: &[Token<'_>], i: usize) -> Option<TypeAli
             return None;
         }
         angle_ranges.push((angle_start + 1, j - 1));
+    }
+    for _ in 0..parens {
+        if tok_at(tokens, j) != Some(Tok::RParen) {
+            return None;
+        }
+        j += 1;
     }
     (tok_at(tokens, j) == Some(Tok::Semi)).then_some(TypeAlias {
         entry: ParsedUse {
@@ -356,5 +425,104 @@ mod tests {
 
         assert!(parse_type_alias(&tokenize(b"type File;"), 0).is_none());
         assert!(parse_type_alias(&tokenize(b"type Broken<T = u8;"), 0).is_none());
+    }
+
+    #[test]
+    fn generic_bounds_arrows_arrays_and_attrs_do_not_misparse_params() {
+        for (src, expected) in [
+            (b"fn make<F: Fn(u8, File)>() {}" as &[u8], vec![b("F")]),
+            (b"fn make<F: Fn(u8, File) -> u8>() {}", vec![b("F")]),
+            (b"fn make<T = (u8, File)>() {}", vec![b("T")]),
+            (
+                b"fn make<F: Fn() -> u8, File: Factory>() {}",
+                vec![b("F"), b("File")],
+            ),
+            (b"fn make<T: AsRef<[u8; 4]>, File>() {}", vec![b("T"), b("File")]),
+            (
+                b"fn f<T: AsRef<array!(u8; 4)>, File>() {}",
+                vec![b("T"), b("File")],
+            ),
+            (b"fn make<#[cfg(x)] File>() {}", vec![b("File")]),
+            (
+                b"fn make<#[cfg(a)] #[allow(unused)] File>() {}",
+                vec![b("File")],
+            ),
+            (
+                b"fn make<#[cfg(all(unix, not(windows)))] const N: usize = { match 1 { 0 => 0, _ => 1 } }, File>() {}",
+                vec![b("File")],
+            ),
+            (b"fn make<T \xff, File>() {}", vec![b("T"), b("File")]),
+        ] {
+            let toks = tokenize(src);
+            assert_eq!(
+                parse_generic_params(&toks, 2),
+                expected,
+                "src={}",
+                String::from_utf8_lossy(src)
+            );
+        }
+
+        let box_fn = tokenize(b"<dyn Fn() -> std::fs::File>;");
+        let mut bidx = 0;
+        assert!(skip_angles(&box_fn, &mut bidx));
+        assert_eq!(tok_at(&box_fn, bidx), Some(Tok::Semi));
+
+        let box_full = tokenize(b"Box<dyn Fn() -> std::fs::File>");
+        let mut fidx = 1;
+        assert!(skip_angles(&box_full, &mut fidx));
+        assert_eq!(fidx, box_full.len());
+
+        for bad in [b"<T)]>" as &[u8], b"<#[cfg(x"] {
+            let toks = tokenize(bad);
+            let mut j = 0;
+            assert!(!skip_angles(&toks, &mut j));
+            assert!(parse_generic_params(&toks, 0).is_empty());
+        }
+    }
+
+    #[test]
+    fn type_alias_parens_non_path_targets_and_use_leading_colons() {
+        let paren = tokenize(b"type A = (std::fs::File);");
+        let pa = parse_type_alias(&paren, 0).expect("parenthesized alias");
+        assert_eq!(pa.entry.local, Some(b("A")));
+        assert_eq!(pa.entry.segs, vec![b("std"), b("fs"), b("File")]);
+
+        let nested = tokenize(b"type B = ((F<0>));");
+        let nb = parse_type_alias(&nested, 0).expect("nested parenthesized alias");
+        assert_eq!(nb.entry.local, Some(b("B")));
+        assert_eq!(nb.entry.segs, vec![b("F")]);
+        assert_eq!(nb.angle_ranges.len(), 1);
+
+        for src in [
+            b"type T1 = (std::fs::File,);" as &[u8],
+            b"type T2 = &std::fs::File;",
+            b"type T3 = dyn Trait;",
+            b"type T4 = <T as X>::Y;",
+            b"type A = (std::fs::File;",
+        ] {
+            assert!(
+                parse_type_alias(&tokenize(src), 0).is_none(),
+                "src={}",
+                String::from_utf8_lossy(src)
+            );
+        }
+
+        let use_abs = tokenize(b"use ::std::fs;");
+        let expected = vec![ParsedUse {
+            segs: vec![b("std"), b("fs")],
+            leading: true,
+            local: Some(b("fs")),
+            glob: false,
+            line: 1,
+        }];
+        let (mut i1, mut out1) = (1, Vec::new());
+        parse_use(&use_abs, &mut i1, &mut Vec::new(), false, &mut out1);
+        assert_eq!(out1, expected);
+        assert_eq!(tok_at(&use_abs, i1), Some(Tok::Semi));
+
+        let (mut i2, mut out2) = (2, Vec::new());
+        parse_use(&use_abs, &mut i2, &mut Vec::new(), true, &mut out2);
+        assert_eq!(out2, expected);
+        assert_eq!(tok_at(&use_abs, i2), Some(Tok::Semi));
     }
 }
