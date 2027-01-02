@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/heliopause-fs",
+    "xtask",
 ]
 resolver = "2"
 
