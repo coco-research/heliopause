@@ -5,7 +5,7 @@
 //! Resolves qualified and unqualified paths across module/block scopes,
 //! `extern crate` bindings, `impl` targets, associated types, and precomputed
 //! glob targets with cycle detection. Fails closed if a path or alias chain
-//! exceeds `MAX_SEG_DEPTH`.
+//! exceeds `MAX_SEG_DEPTH` or `MAX_RESOLVE_STEPS`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -27,20 +27,27 @@ const TRACKED_STD_MODS: [&str; 7] = [
 ];
 
 pub(crate) const DEPTH_EXCEEDED: &str = "alias resolution depth exceeded";
+pub(crate) const STEP_LIMIT_EXCEEDED: &str = "alias resolution step limit exceeded";
 pub(crate) const MAX_SEG_DEPTH: usize = 64;
+pub(crate) const MAX_RESOLVE_STEPS: usize = 100_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ScopeId(pub(crate) usize);
 
 #[derive(Clone)]
 pub(crate) enum Binding {
-    Shadow,
+    TypeShadow {
+        conditional: bool,
+    },
+    ValueShadow,
     Path {
         id: usize,
         scope: ScopeId,
         segs: Vec<Seg>,
         leading: bool,
         is_extern: bool,
+        is_type_alias: bool,
+        conditional: bool,
     },
 }
 
@@ -51,6 +58,7 @@ pub(crate) enum Namespace {
     Scope(ScopeId),
     Std(String),
     DepthExceeded,
+    StepLimitExceeded,
 }
 
 #[derive(Clone, Copy)]
@@ -68,8 +76,10 @@ pub(crate) struct ResolveCtx<'a> {
     building_glob: Option<(ScopeId, usize)>,
     active_globs: HashSet<(ScopeId, usize, Vec<Seg>)>,
     active_bindings: HashSet<usize>,
+    steps: usize,
     pub(crate) out: BTreeSet<String>,
     pub(crate) depth_exceeded: bool,
+    pub(crate) step_limit_exceeded: bool,
 }
 
 impl<'a> ResolveCtx<'a> {
@@ -80,8 +90,10 @@ impl<'a> ResolveCtx<'a> {
             building_glob: None,
             active_globs: HashSet::new(),
             active_bindings: HashSet::new(),
+            steps: 0,
             out: BTreeSet::new(),
             depth_exceeded: false,
+            step_limit_exceeded: false,
         }
     }
 }
@@ -90,6 +102,7 @@ pub(crate) struct ScopeNode {
     pub(crate) parent: Option<ScopeId>,
     pub(crate) is_block: bool,
     pub(crate) is_item_body: bool,
+    pub(crate) is_cfg: bool,
     pub(crate) impl_target: Option<(ScopeId, Vec<Seg>, bool)>,
     pub(crate) children: HashMap<Seg, ScopeId>,
     pub(crate) named: HashMap<Seg, Vec<Binding>>,
@@ -108,6 +121,7 @@ impl ScopeGraph {
                 parent: None,
                 is_block: false,
                 is_item_body: false,
+                is_cfg: false,
                 impl_target: None,
                 children: HashMap::new(),
                 named: HashMap::new(),
@@ -128,6 +142,7 @@ impl ScopeGraph {
             parent: Some(parent),
             is_block,
             is_item_body,
+            is_cfg: false,
             impl_target: None,
             children: HashMap::new(),
             named: HashMap::new(),
@@ -247,6 +262,11 @@ impl<'a> ResolveCtx<'a> {
         mut ns_out: Option<&mut Vec<Namespace>>,
         visited: &mut Visited,
     ) {
+        if self.steps >= MAX_RESOLVE_STEPS {
+            self.step_limit_exceeded = true;
+            return;
+        }
+        self.steps += 1;
         if q.segs.is_empty() {
             if let Some(ns) = ns_out {
                 ns.push(Namespace::Scope(q.scope));
@@ -372,22 +392,38 @@ impl<'a> ResolveCtx<'a> {
         while let Some(id) = cur {
             checked_root |= id == ScopeId(0);
             let node = &graph.nodes[id.0];
+            let mut unconditional_shadow = false;
             if let Some(binds) = node.named.get(&q.segs[0]) {
-                let mut resolved_any = false;
                 for b in binds {
                     match b {
-                        Binding::Shadow => resolved_any = true,
+                        Binding::TypeShadow { conditional } => {
+                            if !conditional && (ns_out.is_some() || q.segs.len() >= 2) {
+                                unconditional_shadow = true;
+                            }
+                        }
+                        Binding::ValueShadow => {
+                            if ns_out.is_none() && q.segs.len() == 1 {
+                                unconditional_shadow = true;
+                            }
+                        }
                         Binding::Path {
                             id: bid,
                             scope: bs,
                             segs: bsegs,
                             leading: bl,
-                            ..
+                            is_extern,
+                            is_type_alias,
+                            conditional,
                         } => {
                             if !self.active_bindings.insert(*bid) && is_root_extern {
                                 continue;
                             }
-                            resolved_any = true;
+                            if !conditional
+                                && (*is_type_alias || *is_extern)
+                                && (ns_out.is_some() || q.segs.len() >= 2)
+                            {
+                                unconditional_shadow = true;
+                            }
                             let mut next_segs = bsegs.clone();
                             next_segs.extend(q.segs[1..].iter().cloned());
                             if is_root_extern {
@@ -408,10 +444,6 @@ impl<'a> ResolveCtx<'a> {
                         }
                     }
                 }
-                if resolved_any {
-                    shadowed = true;
-                    break;
-                }
             }
             if let Some(&child) = node.children.get(&q.segs[0]) {
                 if ns_out.is_some() || q.segs.len() >= 2 {
@@ -424,6 +456,11 @@ impl<'a> ResolveCtx<'a> {
                     };
                     self.resolve(next, ns_out.as_deref_mut(), visited);
                 }
+                if !graph.nodes[child.0].is_cfg && (ns_out.is_some() || q.segs.len() >= 2) {
+                    unconditional_shadow = true;
+                }
+            }
+            if unconditional_shadow {
                 shadowed = true;
                 break;
             }
@@ -460,6 +497,9 @@ impl<'a> ResolveCtx<'a> {
                             Namespace::DepthExceeded => {
                                 self.depth_exceeded = true;
                             }
+                            Namespace::StepLimitExceeded => {
+                                self.step_limit_exceeded = true;
+                            }
                         }
                     }
                 }
@@ -485,6 +525,12 @@ pub(crate) fn build_glob_targets(graph: &ScopeGraph) -> GlobTargets {
         for (idx, node) in graph.nodes.iter().enumerate() {
             let scope = ScopeId(idx);
             for (glob_idx, g) in node.globs.iter().enumerate() {
+                if targets
+                    .get(&(scope, glob_idx))
+                    .is_some_and(|existing| existing.contains(&Namespace::StepLimitExceeded))
+                {
+                    continue;
+                }
                 let Binding::Path {
                     scope: gs,
                     segs: gsegs,
@@ -508,6 +554,9 @@ pub(crate) fn build_glob_targets(graph: &ScopeGraph) -> GlobTargets {
                 if ctx.depth_exceeded {
                     found.push(Namespace::DepthExceeded);
                 }
+                if ctx.step_limit_exceeded {
+                    found.push(Namespace::StepLimitExceeded);
+                }
                 let entry = targets.entry((scope, glob_idx)).or_default();
                 for ns in found {
                     if !entry.contains(&ns) {
@@ -525,6 +574,7 @@ pub(crate) fn build_glob_targets(graph: &ScopeGraph) -> GlobTargets {
 }
 
 pub(crate) fn resolve_path(scope: ScopeId, segs: &[Seg], leading: bool, ctx: &mut ResolveCtx<'_>) {
+    ctx.steps = 0;
     let q = Query {
         scope,
         segs,
@@ -556,6 +606,32 @@ mod tests {
             segs: segs(target),
             leading,
             is_extern,
+            is_type_alias: false,
+            conditional: false,
+        }
+    }
+
+    fn bind_type_alias(id: usize, scope: ScopeId, target: &[&str]) -> Binding {
+        Binding::Path {
+            id,
+            scope,
+            segs: segs(target),
+            leading: false,
+            is_extern: false,
+            is_type_alias: true,
+            conditional: false,
+        }
+    }
+
+    fn bind_cfg_path(id: usize, scope: ScopeId, target: &[&str], leading: bool) -> Binding {
+        Binding::Path {
+            id,
+            scope,
+            segs: segs(target),
+            leading,
+            is_extern: false,
+            is_type_alias: false,
+            conditional: true,
         }
     }
 
@@ -652,9 +728,10 @@ mod tests {
             vec![bind_path(7, m_sub, &["s"], false, false)],
         );
         let fn_sub = graph.push_node(m_sub, true, false);
-        graph.nodes[fn_sub.0]
-            .named
-            .insert(b"Local".to_vec(), vec![Binding::Shadow]);
+        graph.nodes[fn_sub.0].named.insert(
+            b"Local".to_vec(),
+            vec![Binding::TypeShadow { conditional: false }],
+        );
 
         let targets = build_glob_targets(&graph);
         let mut ctx = ResolveCtx::new(&graph, &targets);
@@ -779,5 +856,281 @@ mod tests {
             &mut prelude_ctx,
         );
         assert!(prelude_ctx.out.is_empty(), "got {:?}", prelude_ctx.out);
+    }
+
+    #[test]
+    fn value_shadow_never_hides_paths_while_type_shadow_does() {
+        let mut graph = ScopeGraph::new();
+        graph.nodes[0].named.insert(
+            b"fs".to_vec(),
+            vec![bind_path(1, ScopeId(0), &["std", "fs"], false, false)],
+        );
+        let fn_block = graph.push_node(ScopeId(0), true, false);
+        graph.nodes[fn_block.0]
+            .named
+            .insert(b"fs".to_vec(), vec![Binding::ValueShadow]);
+        graph.nodes[fn_block.0]
+            .globs
+            .push(bind_path(2, fn_block, &["fs"], false, false));
+
+        let targets = build_glob_targets(&graph);
+        let mut ctx = ResolveCtx::new(&graph, &targets);
+        resolve_path(fn_block, &segs(&["fs", "write"]), false, &mut ctx);
+        assert!(ctx.out.contains("std::fs::write"), "got {:?}", ctx.out);
+        assert!(targets[&(fn_block, 0)].contains(&Namespace::Std("std::fs".into())));
+
+        let type_block = graph.push_node(ScopeId(0), true, false);
+        graph.nodes[type_block.0].named.insert(
+            b"fs".to_vec(),
+            vec![Binding::TypeShadow { conditional: false }],
+        );
+        let mut type_ctx = ResolveCtx::new(&graph, &targets);
+        resolve_path(type_block, &segs(&["fs", "write"]), false, &mut type_ctx);
+        assert!(type_ctx.out.is_empty(), "got {:?}", type_ctx.out);
+
+        let write_root = graph.ensure_mod(ScopeId(0), b"write_root");
+        graph.nodes[write_root.0].named.insert(
+            b"write".to_vec(),
+            vec![bind_path(
+                3,
+                ScopeId(0),
+                &["std", "fs", "write"],
+                false,
+                false,
+            )],
+        );
+        let type_val_block = graph.push_node(write_root, true, false);
+        graph.nodes[type_val_block.0].named.insert(
+            b"write".to_vec(),
+            vec![Binding::TypeShadow { conditional: false }],
+        );
+        let mut type_val_ctx = ResolveCtx::new(&graph, &targets);
+        resolve_path(type_val_block, &segs(&["write"]), false, &mut type_val_ctx);
+        assert!(
+            type_val_ctx.out.contains("std::fs::write"),
+            "got {:?}",
+            type_val_ctx.out
+        );
+
+        let mod_val_block = graph.push_node(write_root, true, false);
+        graph.ensure_mod(mod_val_block, b"write");
+        let mut mod_val_ctx = ResolveCtx::new(&graph, &targets);
+        resolve_path(mod_val_block, &segs(&["write"]), false, &mut mod_val_ctx);
+        assert!(
+            mod_val_ctx.out.contains("std::fs::write"),
+            "got {:?}",
+            mod_val_ctx.out
+        );
+
+        let mod_path_block = graph.push_node(ScopeId(0), true, false);
+        graph.ensure_mod(mod_path_block, b"fs");
+        let mut mod_path_ctx = ResolveCtx::new(&graph, &targets);
+        resolve_path(
+            mod_path_block,
+            &segs(&["fs", "write"]),
+            false,
+            &mut mod_path_ctx,
+        );
+        assert!(mod_path_ctx.out.is_empty(), "got {:?}", mod_path_ctx.out);
+    }
+
+    #[test]
+    fn use_imports_never_shadow_other_namespace_while_type_aliases_do() {
+        let mut graph = ScopeGraph::new();
+        graph.nodes[0]
+            .globs
+            .push(bind_path(1, ScopeId(0), &["std", "fs"], false, false));
+        graph.nodes[0].named.insert(
+            b"write".to_vec(),
+            vec![bind_path(
+                2,
+                ScopeId(0),
+                &["std", "fmt", "Write"],
+                false,
+                false,
+            )],
+        );
+
+        let outer_fs = graph.ensure_mod(ScopeId(0), b"outer_fs");
+        graph.nodes[outer_fs.0].named.insert(
+            b"fs".to_vec(),
+            vec![bind_path(3, ScopeId(0), &["std", "fs"], false, false)],
+        );
+        let use_fn_block = graph.push_node(outer_fs, true, false);
+        graph.nodes[use_fn_block.0].named.insert(
+            b"fs".to_vec(),
+            vec![bind_path(4, ScopeId(0), &["helper", "my_fn"], false, false)],
+        );
+
+        let outer_file = graph.ensure_mod(ScopeId(0), b"outer_file");
+        graph.nodes[outer_file.0].named.insert(
+            b"File".to_vec(),
+            vec![bind_path(
+                5,
+                ScopeId(0),
+                &["std", "fs", "File"],
+                false,
+                false,
+            )],
+        );
+        graph.nodes[outer_file.0].named.insert(
+            b"write".to_vec(),
+            vec![bind_path(
+                6,
+                ScopeId(0),
+                &["std", "fs", "write"],
+                false,
+                false,
+            )],
+        );
+        let alias_block = graph.push_node(outer_file, true, false);
+        graph.nodes[alias_block.0].named.insert(
+            b"File".to_vec(),
+            vec![bind_type_alias(7, outer_file, &["Local"])],
+        );
+        graph.nodes[alias_block.0].named.insert(
+            b"write".to_vec(),
+            vec![bind_type_alias(8, outer_file, &["Unit"])],
+        );
+
+        let targets = build_glob_targets(&graph);
+
+        let mut glob_val_ctx = ResolveCtx::new(&graph, &targets);
+        resolve_path(ScopeId(0), &segs(&["write"]), false, &mut glob_val_ctx);
+        assert!(
+            glob_val_ctx.out.contains("std::fs::write"),
+            "got {:?}",
+            glob_val_ctx.out
+        );
+
+        let mut use_path_ctx = ResolveCtx::new(&graph, &targets);
+        resolve_path(
+            use_fn_block,
+            &segs(&["fs", "write"]),
+            false,
+            &mut use_path_ctx,
+        );
+        assert!(
+            use_path_ctx.out.contains("std::fs::write"),
+            "got {:?}",
+            use_path_ctx.out
+        );
+
+        let mut alias_type_ctx = ResolveCtx::new(&graph, &targets);
+        resolve_path(
+            alias_block,
+            &segs(&["File", "create"]),
+            false,
+            &mut alias_type_ctx,
+        );
+        assert!(
+            alias_type_ctx.out.is_empty(),
+            "got {:?}",
+            alias_type_ctx.out
+        );
+
+        let mut alias_val_ctx = ResolveCtx::new(&graph, &targets);
+        resolve_path(alias_block, &segs(&["write"]), false, &mut alias_val_ctx);
+        assert!(
+            alias_val_ctx.out.contains("std::fs::write"),
+            "got {:?}",
+            alias_val_ctx.out
+        );
+    }
+
+    #[test]
+    fn conditional_bindings_and_cfg_modules_never_hide_other_names() {
+        let mut graph = ScopeGraph::new();
+        graph.nodes[0].named.insert(
+            b"fs".to_vec(),
+            vec![bind_cfg_path(1, ScopeId(0), &["crate", "safe"], false)],
+        );
+        let cfg_fs = graph.ensure_mod(ScopeId(0), b"fs");
+        graph.nodes[cfg_fs.0].is_cfg = true;
+        graph.nodes[cfg_fs.0]
+            .globs
+            .push(bind_path(2, cfg_fs, &["std", "fs"], false, false));
+
+        let glob_scope = graph.ensure_mod(ScopeId(0), b"glob_case");
+        graph.nodes[glob_scope.0].named.insert(
+            b"File".to_vec(),
+            vec![Binding::TypeShadow { conditional: true }],
+        );
+        graph.nodes[glob_scope.0].globs.push(bind_path(
+            3,
+            glob_scope,
+            &["std", "fs"],
+            false,
+            false,
+        ));
+
+        let mod_scope = graph.ensure_mod(ScopeId(0), b"mod_case");
+        let cfg_std = graph.ensure_mod(mod_scope, b"std");
+        graph.nodes[cfg_std.0].is_cfg = true;
+
+        let targets = build_glob_targets(&graph);
+
+        let mut cfg_ctx = ResolveCtx::new(&graph, &targets);
+        resolve_path(ScopeId(0), &segs(&["fs", "write"]), false, &mut cfg_ctx);
+        assert!(
+            cfg_ctx.out.contains("std::fs::write"),
+            "got {:?}",
+            cfg_ctx.out
+        );
+
+        let mut file_ctx = ResolveCtx::new(&graph, &targets);
+        resolve_path(glob_scope, &segs(&["File", "create"]), false, &mut file_ctx);
+        assert!(
+            file_ctx.out.contains("std::fs::File::create"),
+            "got {:?}",
+            file_ctx.out
+        );
+
+        let mut std_ctx = ResolveCtx::new(&graph, &targets);
+        resolve_path(
+            mod_scope,
+            &segs(&["std", "fs", "write"]),
+            false,
+            &mut std_ctx,
+        );
+        assert!(
+            std_ctx.out.contains("std::fs::write"),
+            "got {:?}",
+            std_ctx.out
+        );
+    }
+
+    #[test]
+    fn enforces_max_resolve_steps_on_extern_alias_fanout() {
+        let mut graph = ScopeGraph::new();
+        let mut s_binds = vec![bind_path(0, ScopeId(0), &["std"], true, true)];
+        for id in 1..=12 {
+            s_binds.push(bind_path(id, ScopeId(0), &["s"], false, false));
+        }
+        graph.nodes[0].named.insert(b"s".to_vec(), s_binds);
+        let empty = GlobTargets::new();
+
+        let started = std::time::Instant::now();
+        let mut ctx = ResolveCtx::new(&graph, &empty);
+        resolve_path(ScopeId(0), &segs(&["s", "fs", "write"]), false, &mut ctx);
+        let elapsed = started.elapsed();
+        eprintln!("s3_resolve_elapsed_ms={}", elapsed.as_millis());
+        assert!(ctx.step_limit_exceeded);
+        assert_eq!(ctx.steps, MAX_RESOLVE_STEPS);
+        assert_eq!(MAX_RESOLVE_STEPS, 100_000);
+        assert_eq!(STEP_LIMIT_EXCEEDED, "alias resolution step limit exceeded");
+
+        ctx.out.clear();
+        resolve_path(ScopeId(0), &segs(&["std", "fs", "write"]), false, &mut ctx);
+        assert!(ctx.out.contains("std::fs::write"), "got {:?}", ctx.out);
+        assert!(ctx.step_limit_exceeded);
+
+        graph.nodes[0]
+            .globs
+            .push(bind_path(20, ScopeId(0), &["s"], false, false));
+        let glob_targets = build_glob_targets(&graph);
+        let mut glob_ctx = ResolveCtx::new(&graph, &glob_targets);
+        resolve_path(ScopeId(0), &segs(&["write"]), false, &mut glob_ctx);
+        assert!(glob_ctx.step_limit_exceeded);
     }
 }
