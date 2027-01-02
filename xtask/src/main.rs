@@ -6,8 +6,6 @@
 //! and legacy scripts are retired.
 
 mod release_zip;
-// Used by case- and accent-folding checks in a follow-up change.
-#[allow(dead_code)]
 pub(crate) mod unicode_fold_data;
 
 use std::env;

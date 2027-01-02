@@ -494,3 +494,246 @@ fn broken_pipe_and_missing_folder_exit_cleanly() {
     assert_eq!(empty.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&empty.stderr).contains("empty tree path"));
 }
+
+#[test]
+fn refuses_case_and_accent_near_matches_and_unicode_equivalents() {
+    let tmp = TempDir::new("hp-rel-fold");
+    let cases: &[(&str, &str, &str)] = &[
+        ("docs/priv.md", "Docs/priv.md\n", "Docs/priv.md"),
+        ("docs/priv.md", "docs/Priv.md\n", "docs/Priv.md"),
+        ("docs/priv.md", "Docs/\n", "Docs"),
+        (
+            "config/local.json",
+            "Config/Local.json => {}\n",
+            "Config/Local.json",
+        ),
+        (
+            "u\u{0308}ber/na\u{0308}me.txt",
+            "über/näme.txt\n",
+            "über/näme.txt",
+        ),
+        (
+            "über/näme.txt",
+            "u\u{0308}ber/na\u{0308}me.txt\n",
+            "u\u{0308}ber/na\u{0308}me.txt",
+        ),
+        ("ḉ.txt", "c\u{0327}\u{0301}.txt\n", "c\u{0327}\u{0301}.txt"),
+        ("ḉ.txt", "c\u{0301}\u{0327}.txt\n", "c\u{0301}\u{0327}.txt"),
+        ("ος.txt", "ΟΣ.txt\n", "ΟΣ.txt"),
+        ("ß.txt", "SS.txt\n", "SS.txt"),
+        ("\u{1112}\u{1161}\u{11ab}.txt", "한.txt\n", "한.txt"),
+    ];
+    for (idx, (file_rel, rule_line, rule_name)) in cases.iter().enumerate() {
+        let tree = tmp.0.join(format!("case-{idx}"));
+        write_file(&tree.join("keep.txt"), b"ok\n");
+        write_file(&tree.join(file_rel), b"secret\n");
+        let excl = tmp.0.join(format!("excl-{idx}"));
+        write_file(&excl, rule_line.as_bytes());
+        let out = xtask([
+            OsStr::new("release-zip-check"),
+            tree.as_os_str(),
+            OsStr::new("--exclude"),
+            excl.as_os_str(),
+        ]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "case {idx}: {stderr}");
+        assert!(
+            stderr.contains(rule_name),
+            "case {idx}: missing rule name in {stderr:?}"
+        );
+        assert!(
+            stderr.contains("mismatch"),
+            "case {idx}: missing mismatch explanation in {stderr:?}"
+        );
+    }
+
+    // --allow-missing must never bypass a case or accent near-match.
+    let tree = tmp.0.join("no-bypass");
+    write_file(&tree.join("docs/priv.md"), b"secret\n");
+    let excl = tmp.0.join("no-bypass.excl");
+    write_file(&excl, b"docs/Priv.md\n");
+    let out = xtask([
+        OsStr::new("release-zip-check"),
+        tree.as_os_str(),
+        OsStr::new("--exclude"),
+        excl.as_os_str(),
+        OsStr::new("--strict-rules"),
+        OsStr::new("--allow-missing"),
+        OsStr::new("docs/Priv.md"),
+    ]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("docs/Priv.md") && stderr.contains("docs/priv.md"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn strict_rules_and_allow_missing_control_unmatched_rules() {
+    let tmp = TempDir::new("hp-rel-strict");
+    let tree = tmp.0.join("tree");
+    write_file(&tree.join("keep.txt"), b"ok\n");
+    let excl = tmp.0.join("rules.excl");
+    write_file(&excl, b"missing/a\nmissing/b/\nmissing/stub.json => {}\n");
+
+    let lenient = xtask([
+        OsStr::new("release-zip-check"),
+        tree.as_os_str(),
+        OsStr::new("--exclude"),
+        excl.as_os_str(),
+    ]);
+    assert_eq!(lenient.status.code(), Some(0));
+
+    let strict = xtask([
+        OsStr::new("release-zip-check"),
+        tree.as_os_str(),
+        OsStr::new("--exclude"),
+        excl.as_os_str(),
+        OsStr::new("--strict-rules"),
+    ]);
+    assert_eq!(strict.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&strict.stderr).contains("missing/a"));
+
+    let allowed = xtask([
+        OsStr::new("release-zip-check"),
+        tree.as_os_str(),
+        OsStr::new("--exclude"),
+        excl.as_os_str(),
+        OsStr::new("--strict-rules"),
+        OsStr::new("--allow-missing"),
+        OsStr::new("missing/a"),
+        OsStr::new("--allow-missing"),
+        OsStr::new("missing/b/"),
+        OsStr::new("--allow-missing"),
+        OsStr::new("missing/stub.json"),
+    ]);
+    assert_eq!(
+        allowed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&allowed.stderr)
+    );
+
+    let bad_allow = xtask([
+        OsStr::new("release-zip-check"),
+        tree.as_os_str(),
+        OsStr::new("--exclude"),
+        excl.as_os_str(),
+        OsStr::new("--allow-missing"),
+        OsStr::new("../escape"),
+    ]);
+    assert_eq!(bad_allow.status.code(), Some(2));
+
+    let swallowed_flag = xtask([
+        OsStr::new("release-zip-check"),
+        tree.as_os_str(),
+        OsStr::new("--exclude"),
+        excl.as_os_str(),
+        OsStr::new("--allow-missing"),
+        OsStr::new("--strict-rules"),
+    ]);
+    assert_eq!(swallowed_flag.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&swallowed_flag.stderr).contains("--allow-missing=<path>"),
+        "{}",
+        String::from_utf8_lossy(&swallowed_flag.stderr)
+    );
+
+    let leading_excl = tmp.0.join("leading.excl");
+    write_file(&leading_excl, b"-leading.txt\n");
+    let leading_ok = xtask([
+        OsStr::new("release-zip-check"),
+        tree.as_os_str(),
+        OsStr::new("--exclude"),
+        leading_excl.as_os_str(),
+        OsStr::new("--strict-rules"),
+        OsStr::new("--allow-missing=-leading.txt"),
+    ]);
+    assert_eq!(
+        leading_ok.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&leading_ok.stderr)
+    );
+
+    let empty_eq = xtask([
+        OsStr::new("release-zip-check"),
+        tree.as_os_str(),
+        OsStr::new("--exclude"),
+        leading_excl.as_os_str(),
+        OsStr::new("--allow-missing="),
+    ]);
+    assert_eq!(empty_eq.status.code(), Some(2));
+}
+
+#[test]
+fn rejects_nul_rule_and_invalid_exclude_targets() {
+    let tmp = TempDir::new("hp-rel-excl");
+    let tree = tmp.0.join("tree");
+    write_file(&tree.join("keep.txt"), b"ok\n");
+    let nul_excl = tmp.0.join("nul.excl");
+    write_file(&nul_excl, b"bad\0name\n");
+    let nul = xtask([
+        OsStr::new("release-zip-check"),
+        tree.as_os_str(),
+        OsStr::new("--exclude"),
+        nul_excl.as_os_str(),
+    ]);
+    assert_eq!(nul.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&nul.stderr).contains("bad exclude path"));
+
+    let empty_excl = xtask([
+        OsStr::new("release-zip-check"),
+        tree.as_os_str(),
+        OsStr::new("--exclude"),
+        OsStr::new(""),
+    ]);
+    assert_eq!(empty_excl.status.code(), Some(2));
+
+    let dir_excl = xtask([
+        OsStr::new("release-zip-check"),
+        tree.as_os_str(),
+        OsStr::new("--exclude"),
+        tree.as_os_str(),
+    ]);
+    assert_eq!(dir_excl.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&dir_excl.stderr).contains("not a regular file"));
+
+    #[cfg(unix)]
+    {
+        let fifo = tmp.0.join("rules.fifo");
+        let status = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
+        assert!(status.success());
+        let fifo_out = xtask([
+            OsStr::new("release-zip-check"),
+            tree.as_os_str(),
+            OsStr::new("--exclude"),
+            fifo.as_os_str(),
+        ]);
+        assert_eq!(fifo_out.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&fifo_out.stderr).contains("not a regular file"));
+    }
+}
+
+#[test]
+fn dropped_file_does_not_trigger_later_near_match() {
+    let tmp = TempDir::new("hp-rel-dropped");
+    let tree = tmp.0.join("tree");
+    write_file(&tree.join("keep.txt"), b"ok\n");
+    write_file(&tree.join("docs/priv.md"), b"secret\n");
+    let excl = tmp.0.join("rules.excl");
+    write_file(&excl, b"docs/priv.md\ndocs/Priv.md\n");
+    let out = xtask([
+        OsStr::new("release-zip-check"),
+        tree.as_os_str(),
+        OsStr::new("--exclude"),
+        excl.as_os_str(),
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
