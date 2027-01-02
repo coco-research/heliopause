@@ -111,6 +111,46 @@
     return v >= 100 ? (v / 1000).toFixed(1) + " s" : v + " ms";
   };
 
+  function shellQuote(arg) {
+    var s = String(arg);
+    return /^[A-Za-z0-9._\/~+-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'";
+  }
+  HP.shellQuote = shellQuote;
+
+  // Keep ~/ outside quotes so POSIX tilde expansion still runs.
+  function shellQuoteDir(dir) {
+    var s = String(dir);
+    if (s === "~") return "~";
+    if (s.slice(0, 2) === "~/") return "~/" + shellQuote(s.slice(2));
+    return shellQuote(s);
+  }
+  HP.shellQuoteDir = shellQuoteDir;
+
+  // One start-command builder for Now and Welcome.
+  // Defaults to the launcher form when /api/now has not returned yet.
+  HP.startCommand = function (data, opts) {
+    var o = opts || {};
+    var isLauncher = !data || data.launcher === true;
+    var port = "";
+    if (data && typeof data.port === "number" && data.port > 0) port = String(data.port);
+    else if (o.port) port = String(o.port);
+    var cmd = isLauncher ? "heliopause up" : "python3 -B -m atlas up";
+    if (port && port !== "4300") cmd += " --port " + port;
+    if (data && typeof data.lab === "string" && data.lab) cmd += " --lab " + shellQuote(data.lab);
+    var dir = o.dir || (data && data.app_dir ? String(data.app_dir) : "") || "~/Heliopause";
+    var quotedDir = shellQuoteDir(dir);
+    var prefix = isLauncher ? "" : ("cd " + quotedDir + " && ");
+    return {
+      isLauncher: isLauncher,
+      port: port || "4300",
+      dir: dir,
+      quotedDir: quotedDir,
+      prefix: prefix,
+      cmd: cmd,
+      full: prefix + cmd
+    };
+  };
+
   function listenAddr() {
     var p = location.port;
     if (!p) p = location.protocol === "https:" ? "443" : "80";
