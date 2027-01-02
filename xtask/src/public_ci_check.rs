@@ -38,6 +38,7 @@ struct ParsedLine<'a> {
 struct WorkflowState {
     root_indent: Option<usize>,
     block_scalar_parent_indent: Option<usize>,
+    saw_root_jobs: bool,
     jobs_active: bool,
     job_indent: Option<usize>,
     job_prop_indent: Option<usize>,
@@ -134,8 +135,16 @@ impl WorkflowState {
             self.finish_job(display_path)?;
             self.job_indent = None;
             let is_jobs = line.key.eq_ignore_ascii_case("jobs");
-            if is_jobs && !inline.is_empty() {
-                return Err(stop("unsupported inline jobs declaration", display_path));
+            if is_jobs {
+                if self.saw_root_jobs {
+                    return Err(stop("duplicate jobs mapping", display_path));
+                }
+                if !inline.is_empty() {
+                    return Err(stop("unsupported inline jobs declaration", display_path));
+                }
+                self.saw_root_jobs = true;
+            } else if self.saw_root_jobs && line.key.eq_ignore_ascii_case("on") {
+                return Err(stop("unexpected on mapping after jobs", display_path));
             }
             self.jobs_active = is_jobs;
             return Ok(());
@@ -552,9 +561,11 @@ fn check_workflow_line(
         && !parsed.has_list_marker
         && state.matrix_key_indent == Some(parsed.indent))
         || (state.include_indent.is_some() && state.include_item_indent == Some(parsed.key_indent));
-    let is_runs_on = if parsed.key.eq_ignore_ascii_case("runs-on")
-        && (is_direct_job_prop || !value.is_empty())
-    {
+    let is_runs_on_key = parsed.key.eq_ignore_ascii_case("runs-on");
+    if is_runs_on_key && state.saw_root_jobs && !is_direct_job_prop {
+        return Err(stop("unexpected runs-on key after jobs", display_path));
+    }
+    let is_runs_on = if is_runs_on_key && (is_direct_job_prop || !value.is_empty()) {
         true
     } else if is_matrix_os && parsed.key.eq_ignore_ascii_case("os") {
         false
@@ -619,11 +630,27 @@ fn check_workflow_line(
 }
 
 fn check_single_line_balanced(rest: &str, display_path: &str) -> Result<(), String> {
-    let (body, _) = strip_list_marker(rest);
+    let mut body = rest;
+    loop {
+        let (after, is_list) = strip_list_marker(body);
+        if is_list {
+            body = after;
+            continue;
+        }
+        if let Some(after_q) = body
+            .strip_prefix('?')
+            .filter(|s| s.is_empty() || s.starts_with([' ', '\t']))
+        {
+            body = after_q.trim_start_matches([' ', '\t']);
+            continue;
+        }
+        break;
+    }
     let bytes = body.as_bytes();
     let mut quote: Option<u8> = None;
     let mut brackets: Vec<u8> = Vec::new();
-    let mut can_open_quote = true;
+    let mut at_val_start = true;
+    let mut just_closed_quote = false;
     let mut idx = 0;
 
     while idx < bytes.len() {
@@ -635,7 +662,8 @@ fn check_single_line_balanced(rest: &str, display_path: &str) -> Result<(), Stri
             }
             Some(b'"') if b == b'"' => {
                 quote = None;
-                can_open_quote = false;
+                at_val_start = false;
+                just_closed_quote = true;
             }
             Some(b'\'') if b == b'\'' => {
                 if bytes.get(idx + 1) == Some(&b'\'') {
@@ -643,15 +671,33 @@ fn check_single_line_balanced(rest: &str, display_path: &str) -> Result<(), Stri
                     continue;
                 }
                 quote = None;
-                can_open_quote = false;
+                at_val_start = false;
+                just_closed_quote = true;
             }
             Some(_) => {}
             None => match b {
                 b'#' if idx == 0 || matches!(bytes[idx - 1], b' ' | b'\t') => break,
-                b'"' | b'\'' if can_open_quote => quote = Some(b),
+                b' ' | b'\t' => {}
+                b'&' | b'!' if at_val_start => {
+                    while idx + 1 < bytes.len()
+                        && !matches!(
+                            bytes[idx + 1],
+                            b' ' | b'\t' | b',' | b'[' | b']' | b'{' | b'}'
+                        )
+                    {
+                        idx += 1;
+                    }
+                    at_val_start = true;
+                    just_closed_quote = false;
+                }
+                b'"' | b'\'' if at_val_start => {
+                    quote = Some(b);
+                    just_closed_quote = false;
+                }
                 b'[' | b'{' => {
                     brackets.push(b);
-                    can_open_quote = true;
+                    at_val_start = true;
+                    just_closed_quote = false;
                 }
                 b']' | b'}' => {
                     let expected = if b == b']' { b'[' } else { b'{' };
@@ -661,11 +707,27 @@ fn check_single_line_balanced(rest: &str, display_path: &str) -> Result<(), Stri
                             display_path,
                         ));
                     }
-                    can_open_quote = false;
+                    at_val_start = false;
+                    just_closed_quote = false;
                 }
-                b' ' | b'\t' | b',' | b':' => can_open_quote = true,
-                b'-' if idx == 0 => can_open_quote = true,
-                _ => can_open_quote = false,
+                b',' if !brackets.is_empty() => {
+                    at_val_start = true;
+                    just_closed_quote = false;
+                }
+                b':' => {
+                    let next = bytes.get(idx + 1).copied();
+                    let sep = if brackets.is_empty() {
+                        matches!(next, None | Some(b' ' | b'\t'))
+                    } else {
+                        matches!(next, None | Some(b' ' | b'\t' | b',' | b']' | b'}'))
+                    };
+                    at_val_start = just_closed_quote || sep;
+                    just_closed_quote = false;
+                }
+                _ => {
+                    at_val_start = false;
+                    just_closed_quote = false;
+                }
             },
         }
         idx += 1;
