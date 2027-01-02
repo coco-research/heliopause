@@ -22,9 +22,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _need_tools() -> bool:
-    return any(
-        shutil.which(cmd) is None
-        for cmd in ("git", "zip", "unzip", "shasum", "ssh-keygen", "ssh-agent", "ssh-add")
+    required = ("git", "zip", "unzip", "ssh-keygen", "ssh-agent", "ssh-add")
+    if any(shutil.which(cmd) is None for cmd in required):
+        return True
+    return not any(
+        shutil.which(cmd) is not None or os.access(f"/usr/bin/{cmd}", os.X_OK)
+        for cmd in ("shasum", "sha256sum")
     )
 
 
@@ -180,7 +183,7 @@ def test_public_tree_ships_every_module_connect_imports() -> None:
     _ships(ROOT / "atlas" / "connect.py")
 
 
-@pytest.mark.skipif(_need_tools(), reason="git, zip, unzip, shasum, or ssh-keygen missing")
+@pytest.mark.skipif(_need_tools(), reason="git, zip, unzip, shasum/sha256sum, or ssh-keygen missing")
 def test_release_zip(tmp_path: Path) -> None:
     key = tmp_path / "release-key"
     subprocess.run(
@@ -386,7 +389,7 @@ def _run_release(tmp_path: Path, repo: Path, out: Path) -> subprocess.CompletedP
         _kill_agent(env)
 
 
-@pytest.mark.skipif(_need_tools(), reason="git, zip, unzip, shasum, or ssh-keygen missing")
+@pytest.mark.skipif(_need_tools(), reason="git, zip, unzip, shasum/sha256sum, or ssh-keygen missing")
 def test_release_zip_refuses_symlink(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -415,7 +418,7 @@ def test_release_zip_refuses_symlink(tmp_path: Path) -> None:
     assert (real_docs / "DECISIONS.md").read_text(encoding="utf-8") == "keep\n"
     assert not out.exists()
     assert proc.stdout == ""
-@pytest.mark.skipif(_need_tools(), reason="git, zip, unzip, shasum, or ssh-keygen missing")
+@pytest.mark.skipif(_need_tools(), reason="git, zip, unzip, shasum/sha256sum, or ssh-keygen missing")
 def test_release_zip_refuses_newline_name(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -501,6 +504,35 @@ def test_kill_agent_ignores_foreign_socket_dirs(tmp_path: Path) -> None:
         _kill_agent({"SSH_AUTH_SOCK": str(folder / "s")})
         assert folder.exists()
     assert _owned_socket_dir("/tmp/other/s") is None
+
+
+def test_need_tools_accepts_sha256sum_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    base = {"git", "zip", "unzip", "ssh-keygen", "ssh-agent", "ssh-add"}
+    available: set[str] = set()
+    abs_exec: set[str] = set()
+    monkeypatch.setattr(
+        shutil, "which", lambda cmd: f"/mock/{cmd}" if cmd in (base | available) else None
+    )
+    monkeypatch.setattr(
+        os, "access", lambda path, mode: path in abs_exec and mode == os.X_OK
+    )
+
+    # Linux host with sha256sum only on PATH.
+    available.add("sha256sum")
+    assert _need_tools() is False
+
+    # Restricted PATH with only /usr/bin/sha256sum executable (matches scripts/release-zip.sh).
+    available.clear()
+    abs_exec.add("/usr/bin/sha256sum")
+    assert _need_tools() is False
+
+    # Neither shasum nor sha256sum available.
+    abs_exec.clear()
+    assert _need_tools() is True
+
+    # macOS host with shasum only.
+    available.add("shasum")
+    assert _need_tools() is False
 
 
 def test_agent_env_cleans_up_on_start_failure(
