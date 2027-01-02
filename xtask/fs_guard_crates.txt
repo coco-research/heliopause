@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Allowed external crates and their exact `cargo tree` licences (`<package>|<license>`).
+# A crate that writes files itself belongs only under crates/heliopause-fs, and
+# every new row added here must be reviewed by a human.
