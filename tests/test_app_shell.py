@@ -214,12 +214,12 @@ var sandbox = {
   Object: Object
 };
 var privacy = [];
-sandbox.HP = {
-  views: {},
-  setPrivacy: function (github) { privacy.push(!!github); }
-};
+sandbox.location = { port: "", protocol: "http:", hash: "" };
+sandbox.HP = { views: {} };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[3], "utf8"), sandbox, { filename: "app.js" });
+sandbox.HP.setPrivacy = function (github) { privacy.push(!!github); };
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), sandbox, { filename: "now.js" });
 
 var mode = "fixture";
@@ -355,7 +355,7 @@ function fail(msg) {
     text = root.textContent;
     if (text.indexOf("Heliopause stopped at") < 0) fail("banner");
     if (text.indexOf("This page stopped updating. Start it again:") < 0) fail("fallback");
-    if (text.indexOf("cd ~/Heliopause && python3 -B -m atlas up") < 0 || text.indexOf("doctor") >= 0) fail("commands");
+    if (text.indexOf("heliopause up") < 0 || text.indexOf("cd ") >= 0 || text.indexOf("doctor") >= 0) fail("commands");
     if (text.indexOf("Reports sent while it was stopped may not arrive.") < 0) fail("reports");
     if (liveNarrow.textContent.indexOf("Offline since ") !== 0) fail("offline " + liveNarrow.textContent);
     var privCount = privacy.length;
@@ -488,7 +488,7 @@ def test_shell_scripts_parse():
 def test_now_view_renders_fixture_json():
     """J21: empty first day renders "Nothing yet" on Now."""
     proc = subprocess.run(
-        ["node", "-e", _HARNESS, str(FIXTURE), str(STATIC / "views" / "now.js")],
+        ["node", "-e", _HARNESS, str(FIXTURE), str(STATIC / "views" / "now.js"), str(STATIC / "app.js")],
         capture_output=True, text=True, timeout=15,
     )
     assert proc.returncode == 0, proc.stderr

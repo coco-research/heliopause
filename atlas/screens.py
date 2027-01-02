@@ -292,16 +292,19 @@ def _zone(lab: Path):
     return datetime.now().astimezone().tzinfo
 
 
-def _shown_path(path) -> str:
+def _raw_shown_path(path) -> str:
     absolute = Path(path).absolute()
     try:
         relative = absolute.relative_to(Path.home())
     except ValueError:
-        shown = str(absolute)
-    else:
-        shown = "~/" + relative.as_posix()
+        return str(absolute)
+    return "~/" + relative.as_posix()
+
+
+def _shown_path(path) -> str:
+    shown = _raw_shown_path(path)
     if any(char not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/~+-" for char in shown):
-        return shlex.quote(str(absolute))
+        return shlex.quote(str(Path(path).absolute()))
     return shown
 
 
@@ -588,7 +591,7 @@ def now(lab, now: datetime | None = None, *, port: int | None = None, lab_arg: s
         "messages_connected": bool(stored) or bool(cards) or feed_connected,
         "needs_you": needs,
         "seats": _seats(root, stored, cards, clock, bool(needs)),
-        "app_dir": _shown_path(Path(__file__).resolve().parents[1]),
+        "app_dir": _raw_shown_path(Path(__file__).resolve().parents[1]),
         "moving": moving[:8],
         "github": github.enabled(root),
     }

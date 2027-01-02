@@ -60,10 +60,10 @@ Tell the human the folder path.
 Skip this step unless the human asks for it. Write the profile before adopt:
 
 ```bash
-mkdir -p ~/atlas-lab && printf '{"profile": "work"}\n' > ~/atlas-lab/atlas.json
+mkdir -p ~/heliopause-lab && (set -C; printf '{"profile": "work"}\n' > ~/heliopause-lab/atlas.json)
 ```
 
-Success: `~/atlas-lab/atlas.json` is that one line.
+Success: `~/heliopause-lab/atlas.json` is that one line. If the command says the file exists already, nothing was changed: open it, set `"profile": "work"` in it, and keep everything else.
 
 The profile turns memory off. Heliopause has no updater: it never checks for or downloads updates on its own.
 
@@ -85,7 +85,7 @@ Show the human that summary. Wait until they have read it before the next step.
 
 Ask the human what to call their Lead, the main AI chat that plans the work (for example, Lead or Ada). This names the AI, not the human. Then replace Ada with that name. Use that same name in both commands below.
 
-First run this command without `--yes`. It prints the plan (the backup, the files and folders it will create or change, and the undo) and ends with `Nothing changed yet.` Show that plan to the human. This first run exits with status 1 and prints `re-run with --yes`, because it changed nothing. That is expected: don't add `--yes` until the human says yes.
+First run this command without `--yes`. It prints the plan (the backup, the files and folders it will create or change, and the undo). In a non-interactive terminal, it exits with status 2 and ends with `Non-interactive terminal: re-run with --yes to apply. Nothing changed.` In an interactive terminal, if declined, it exits with status 1 and ends with `Nothing changed yet.` Either exit is expected before human confirmation and does not trigger the "stop on FAIL or error" rule. Show that plan to the human, and don't add `--yes` until the human says yes.
 
 ```bash
 cd ~/Heliopause && python3 -B -m atlas adopt --apply --lead-name Ada
@@ -107,15 +107,15 @@ Tell the human the backup path and the Lead name.
 
 Skip this step when step 1 found no `claude` command. Say so, and tell the human everything else still works.
 
-This installs from a local marketplace with auto-update off. It adds a hook that speaks only inside `~/atlas-lab`.
+This installs from a local marketplace with auto-update off. It adds a hook that speaks only inside `~/heliopause-lab`.
 
-First run this command without `--yes`. It writes the plugin files to `~/Heliopause/marketplace`, prints the two `claude plugin` commands it will run, and changes nothing in Claude Code. Show those two commands to the human.
+First run this command without `--yes`. It prints the two `claude plugin` commands it will run and changes nothing (not even `~/Heliopause/marketplace` or Claude Code). In a non-interactive shell without `--yes`, it prints `atlas plugin: non-interactive terminal: re-run with --yes` and exits with status 1; that is expected before human confirmation and does not trigger the "stop on FAIL or error" rule. Show those two commands to the human.
 
 ```bash
 cd ~/Heliopause && python3 -B -m atlas plugin install --host claude
 ```
 
-Only after the human has typed yes in this chat, for this step, run the same command again with `--yes` added. Nothing else may be added or changed between the two runs.
+Only after the human has typed yes in this chat, for this step, run the same command again with `--yes` added. Nothing else may be added or changed between the two runs. That run writes `~/Heliopause/marketplace` and installs the plugin.
 
 ```bash
 cd ~/Heliopause && python3 -B -m atlas plugin install --host claude --yes
@@ -127,7 +127,7 @@ On a managed or work machine, stop at this Claude host. Do not install a Grok or
 
 Success: the second command reports the plugin is installed.
 
-Tell the human: the hook speaks only inside `~/atlas-lab`; the plugin's Lead skill is listed in every Claude Code chat and stays unused outside that folder.
+Tell the human: the hook speaks only inside `~/heliopause-lab`; the plugin's Lead skill is listed in every Claude Code chat and stays unused outside that folder.
 
 ## 7. Start it
 
@@ -160,7 +160,7 @@ cd ~/Heliopause && python3 -B -m atlas plugin uninstall --host claude
 cd ~/Heliopause && python3 -B -m atlas adopt --uninstall
 ```
 
-Then the human may delete `~/Heliopause`, `~/atlas-lab` and `~/.atlas`.
+Then the human may delete `~/Heliopause`, `~/heliopause-lab` (which holds `.atlas/token`, scan and backup state), and `~/.heliopause`. If this machine was upgraded from a legacy install, also check `~/atlas-lab` and `~/.atlas`.
 
 Tell the human both commands finished, and that the folder stays until they delete it.
 

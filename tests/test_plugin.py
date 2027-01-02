@@ -765,3 +765,54 @@ def test_install_refusal_exits_1_and_keeps_the_marketplace(tmp_path: Path, monke
     assert sorted(p.name for p in market.iterdir()) == ["keep.txt"]
     assert not log.exists()
     assert not (home / ".heliopause" / "plugin-hosts").exists()
+
+
+@pytest.mark.parametrize("tty", [False, True], ids=["non-interactive", "declined"])
+def test_install_claude_without_yes_does_not_create_marketplace(tmp_path: Path, monkeypatch, capsys, tty: bool) -> None:
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(plugin, "_built", {})
+    log = _fake_claude(tmp_path, monkeypatch)
+    market = home / "Heliopause" / "marketplace"
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: tty)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "n")
+
+    with pytest.raises(SystemExit) as done:
+        main(["plugin", "install", "--host", "claude"])
+
+    captured = capsys.readouterr()
+    assert done.value.code == 1
+    assert "claude plugin marketplace add ~/Heliopause/marketplace" in captured.out
+    assert "claude plugin install heliopause@heliopause-local" in captured.out
+    assert "Nothing changed." in captured.out
+    if not tty:
+        assert "atlas plugin: non-interactive terminal: re-run with --yes" in captured.err
+    assert not market.exists()
+    assert not (home / ".heliopause" / "plugin-hosts").exists()
+    assert not log.exists()
+
+
+def test_docs_state_claude_plugin_writes_only_after_yes() -> None:
+    readme_lines = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+    rows = [line for line in readme_lines if line.startswith("| `atlas plugin install --host claude` |")]
+    assert len(rows) == 1
+    row = rows[0]
+    assert "Before it asks:" not in row
+    assert "Before your yes: nothing" in row
+    assert "After your yes:" in row
+    assert row.index("Before your yes:") < row.index("After your yes:") < row.index("~/Heliopause/marketplace")
+    assert "~/.heliopause/plugin-hosts" in row
+    assert "claude plugin marketplace add" in row
+    assert "claude plugin install" in row
+    assert "~/.claude/settings.json" in row
+    assert "~/.claude/plugins/" in row
+
+    install = (ROOT / "INSTALL.md").read_text(encoding="utf-8")
+    step6 = install.split("## 6. Install the Claude plugin", 1)[1].split("## 7.", 1)[0]
+    before_yes, after_yes = step6.split("Only after the human has typed yes", 1)
+    assert "It writes the plugin files to `~/Heliopause/marketplace`," not in before_yes
+    assert "prints the two `claude plugin` commands it will run" in before_yes
+    assert "changes nothing (not even `~/Heliopause/marketplace`" in before_yes
+    assert "writes `~/Heliopause/marketplace` and installs the plugin" in after_yes
